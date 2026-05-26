@@ -14,8 +14,7 @@ const RED    = '#EF4444'
 const MUTED  = '#555'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
-const COST_SHARING_ACCOUNTS = ['OnlyFans Main', 'Fansly']
-const NUM_SHARING_ACCOUNTS  = COST_SHARING_ACCOUNTS.length
+const SHARING_PLATFORMS = ['onlyfans_main', 'fansly'] // OF 2nd excluded
 const MODELS = ['Lily', 'Emily', 'Sabrina', 'Julia', 'Yasmin', 'Mia', 'Olivia', 'Rosa', 'Luna']
 const FREQUENCIES = [
   { value: 'monthly', label: 'Monthly' },
@@ -512,17 +511,17 @@ function CostTable({
 const hd: React.CSSProperties = { color: MUTED, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8 }
 
 // ── Summary Cards ──────────────────────────────────────────────────────────────
-function SummaryCards({ generalMonthly, modelMonthly, perAccount, isCurrentMonth }: {
-  generalMonthly: number; modelMonthly: number; perAccount: number; isCurrentMonth: boolean
+function SummaryCards({ generalMonthly, modelMonthly, perAccount, isCurrentMonth, totalSharingAccounts }: {
+  generalMonthly: number; modelMonthly: number; perAccount: number; isCurrentMonth: boolean; totalSharingAccounts: number
 }) {
   const total = generalMonthly + modelMonthly
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 28 }}>
       {[
-        { label: 'Total Monthly Costs',     value: fmt(total),         color: RED,       sub: isCurrentMonth ? 'All active costs' : 'Active in this period' },
-        { label: 'General Costs / Month',   value: fmt(generalMonthly), color: ORANGE,    sub: `÷ ${NUM_SHARING_ACCOUNTS} accounts` },
-        { label: 'Per Account',             value: fmt(perAccount),    color: '#8B5CF6', sub: COST_SHARING_ACCOUNTS.join(' + ') },
-        { label: 'Model-Specific / Month',  value: fmt(modelMonthly),  color: '#06B6D4', sub: 'Direct model expenses' },
+        { label: 'Total Monthly Costs',     value: fmt(total),          color: RED,       sub: isCurrentMonth ? 'All active costs' : 'Active in this period' },
+        { label: 'General Costs / Month',   value: fmt(generalMonthly), color: ORANGE,    sub: `÷ ${totalSharingAccounts} OF + Fansly accounts` },
+        { label: 'Per Account',             value: fmt(perAccount),     color: '#8B5CF6', sub: 'OnlyFans Main + Fansly only' },
+        { label: 'Model-Specific / Month',  value: fmt(modelMonthly),   color: '#06B6D4', sub: 'Direct model expenses' },
       ].map(c => (
         <div key={c.label} style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 12, padding: '18px 20px' }}>
           <div style={{ color: MUTED, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 6 }}>{c.label}</div>
@@ -597,8 +596,9 @@ function ModelCostBreakdown({ rows, generalPerAccount }: { rows: CostRow[]; gene
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function RunningCostsPage() {
   const refreshKey = useRefreshKey()
-  const [rows, setRows]   = useState<CostRow[]>([])
-  const [loading, setLoading] = useState(true)
+  const [rows, setRows]               = useState<CostRow[]>([])
+  const [totalSharingAccounts, setTotalSharingAccounts] = useState(0)
+  const [loading, setLoading]         = useState(true)
 
   const now = new Date()
   const [viewYear,  setViewYear]  = useState(now.getFullYear())
@@ -607,9 +607,25 @@ export default function RunningCostsPage() {
   const isCurrentMonth = viewYear === now.getFullYear() && viewMonth === now.getMonth()
 
   const loadData = useCallback(async () => {
-    const res  = await fetch('/api/running-costs')
-    const json = await res.json()
-    if (!json.error) setRows(json)
+    const [costsRes, revRes] = await Promise.all([
+      fetch('/api/running-costs'),
+      fetch('/api/model-revenue'),
+    ])
+    const costsJson = await costsRes.json()
+    const revJson   = await revRes.json()
+
+    if (!costsJson.error) setRows(costsJson)
+
+    // Count total OF Main + Fansly account slots across all models
+    const revData: Record<string, Record<string, unknown>> = revJson.data ?? {}
+    let count = 0
+    for (const platforms of Object.values(revData)) {
+      for (const p of SHARING_PLATFORMS) {
+        if (p in platforms) count++
+      }
+    }
+    // Fallback: if no revenue data yet, assume all 9 models × 2 platforms
+    setTotalSharingAccounts(count > 0 ? count : MODELS.length * SHARING_PLATFORMS.length)
     setLoading(false)
   }, [])
 
@@ -655,7 +671,7 @@ export default function RunningCostsPage() {
   // ── Calculations ─────────────────────────────────────────────────────────
   const generalMonthly = generalRows.reduce((s, r) => s + toMonthly(r.amount, r.frequency), 0)
   const modelMonthly   = modelRows.reduce((s, r) => s + toMonthly(r.amount, r.frequency), 0)
-  const perAccount     = generalMonthly / NUM_SHARING_ACCOUNTS
+  const perAccount     = totalSharingAccounts > 0 ? generalMonthly / totalSharingAccounts : 0
 
   return (
     <div style={{ background: BG, minHeight: '100vh', color: '#fff', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
@@ -665,7 +681,7 @@ export default function RunningCostsPage() {
         <div>
           <h1 style={{ fontSize: 24, fontWeight: 800, color: '#fff', margin: '0 0 6px' }}>Running Costs</h1>
           <p style={{ color: MUTED, fontSize: 14, margin: 0 }}>
-            General costs split equally across {COST_SHARING_ACCOUNTS.join(' + ')}. Model costs attributed directly.
+            General costs split equally across {totalSharingAccounts} OnlyFans Main + Fansly accounts (OF 2nd excluded). Model costs attributed directly.
           </p>
         </div>
 
@@ -683,6 +699,7 @@ export default function RunningCostsPage() {
         modelMonthly={modelMonthly}
         perAccount={perAccount}
         isCurrentMonth={isCurrentMonth}
+        totalSharingAccounts={totalSharingAccounts}
       />
 
       {/* ── Add form (only on current month view) ── */}
@@ -713,7 +730,7 @@ export default function RunningCostsPage() {
               <div>
                 <h2 style={{ color: '#fff', fontSize: 15, fontWeight: 700, margin: 0 }}>General Running Costs</h2>
                 <p style={{ color: MUTED, fontSize: 12, margin: '4px 0 0' }}>
-                  Divided equally across {COST_SHARING_ACCOUNTS.join(' and ')} ({NUM_SHARING_ACCOUNTS} accounts)
+                  Divided equally across {totalSharingAccounts} OnlyFans Main + Fansly accounts
                   {!isCurrentMonth && ` · ${generalRows.length} of ${allGeneralRows.length} active in ${MONTH_NAMES[viewMonth]}`}
                 </p>
               </div>

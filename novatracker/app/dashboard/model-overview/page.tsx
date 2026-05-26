@@ -447,9 +447,18 @@ export default function ModelOverviewPage() {
   const models = Object.keys(MODEL_DEALS)
 
   // ── Running cost calculations ──────────────────────────────────────────────
-  const activeCosts       = costs.filter(c => c.active)
-  const generalMonthly    = activeCosts.filter(c => c.cost_type === 'general').reduce((s, c) => s + toMonthly(c.amount, c.frequency), 0)
-  const generalPerModel   = models.length > 0 ? generalMonthly / models.length : 0
+  const SHARING_PLATFORMS = ['onlyfans_main', 'fansly'] as const
+
+  const activeCosts    = costs.filter(c => c.active)
+  const generalMonthly = activeCosts.filter(c => c.cost_type === 'general').reduce((s, c) => s + toMonthly(c.amount, c.frequency), 0)
+
+  // Count total OF Main + Fansly account slots across all models from live revenue data
+  const totalSharingAccounts = models.reduce((sum, model) => {
+    const platforms = data[model] ?? {}
+    return sum + SHARING_PLATFORMS.filter(p => p in platforms).length
+  }, 0)
+
+  const generalPerAccount = totalSharingAccounts > 0 ? generalMonthly / totalSharingAccounts : 0
 
   function modelSpecificCost(model: string): number {
     return activeCosts
@@ -458,7 +467,9 @@ export default function ModelOverviewPage() {
   }
 
   function runningCostForModel(model: string): number {
-    return generalPerModel + modelSpecificCost(model)
+    const platforms = data[model] ?? {}
+    const numSharingAccounts = SHARING_PLATFORMS.filter(p => p in platforms).length
+    return (generalPerAccount * numSharingAccounts) + modelSpecificCost(model)
   }
 
   const totalRunningCosts = activeCosts.reduce((s, c) => s + toMonthly(c.amount, c.frequency), 0)
