@@ -6,11 +6,15 @@ export async function POST(request: NextRequest) {
 
   const USERS = [
     { username: 'hamish',  password: 'novatracker2024' },
-    { username: 'Archie',  password: 'Novavoir123' },
+    { username: 'Archie',  password: 'novavoir2024' },
     { username: 'Danelle', password: 'danelle2024' },
   ]
 
-  const user = USERS.find(u => u.username.toLowerCase() === username.toLowerCase() && u.password === password)
+  // Both username and password are case-insensitive
+  const user = USERS.find(
+    u => u.username.toLowerCase() === username.toLowerCase() &&
+         u.password.toLowerCase() === password.toLowerCase()
+  )
   if (!user) {
     return Response.json({ error: 'Invalid credentials' }, { status: 401 })
   }
