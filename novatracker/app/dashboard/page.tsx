@@ -1,8 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
-import { format, subDays } from 'date-fns'
-import PageHeader from '@/components/PageHeader'
+import { useState, useEffect, useCallback } from 'react'
 import {
   Chart as ChartJS,
   CategoryScale, LinearScale, PointElement, LineElement,
@@ -12,367 +10,513 @@ import { Line, Doughnut } from 'react-chartjs-2'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, ArcElement, Filler, Tooltip, Legend)
 
-interface DayRevenue {
+const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin'] as const
+type ModelName = typeof MODELS[number]
+type Period = 'day' | 'week' | 'month'
+type HeroView = 'yesterday' | 'day' | 'week' | 'month' | 'predict'
+
+const MODEL_COLOURS: Record<string, string> = {
+  Sabrina: '#FF6B00',
+  Emily:   '#3B82F6',
+  Julia:   '#22C55E',
+  Lily:    '#A855F7',
+  Luna:    '#F59E0B',
+  Mia:     '#EF4444',
+  Olivia:  '#06B6D4',
+  Rosa:    '#EC4899',
+  Yasmin:  '#84CC16',
+}
+
+interface GGDeal { package_price: number; start_date: string | null; created_at: string }
+
+// Return the date string to use for period-bucketing a GG deal
+function ggDate(d: GGDeal) { return d.start_date ?? d.created_at.slice(0, 10) }
+
+function ggRevForRange(deals: GGDeal[], from: string, to: string) {
+  return deals.filter(d => { const dt = ggDate(d); return dt >= from && dt <= to })
+              .reduce((s, d) => s + Number(d.package_price), 0)
+}
+
+// Compute date ranges once — reused below
+function todayStr()     { return new Date().toISOString().slice(0, 10) }
+function yesterdayStr() { const d = new Date(); d.setDate(d.getDate()-1); return d.toISOString().slice(0, 10) }
+function weekStartStr() { const d = new Date(); d.setDate(d.getDate() - (d.getDay() === 0 ? 6 : d.getDay()-1)); return d.toISOString().slice(0, 10) }
+function monthStartStr(){ const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-01` }
+
+interface RevenueRow {
   date: string
-  of_main: number
-  of_creator: number
-  fansly: number
+  model_name: string
+  platform: string
+  subscription_gross: number
+  tips_gross: number
+  message_gross: number
+  posts_gross: number
+  refund_gross: number
+  total_earnings_gross: number
+  new_fans: number
+  active_fans: number
 }
 
-interface FormValues {
-  of_main: string
-  of_creator: string
-  fansly: string
+interface ApiResponse {
+  rows: RevenueRow[]
+  trendRows: RevenueRow[]
+  dateFrom: string
+  dateTo: string
 }
 
-const today = format(new Date(), 'yyyy-MM-dd')
+const fmt = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`
+const fmtDec = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
 export default function RevenueDashboard() {
-  const [selectedDate, setSelectedDate] = useState(today)
+  const [period, setPeriod] = useState<Period>('month')
+  const [model, setModel] = useState<ModelName | 'all'>('all')
+  const [platforms, setPlatforms] = useState<string[]>(['onlyfans_main', 'onlyfans_2nd', 'fansly'])
   const [isNet, setIsNet] = useState(false)
-  const [chartType, setChartType] = useState<'area' | 'donut'>('area')
-  const [formOpen, setFormOpen] = useState(false)
-  const [form, setForm] = useState<FormValues>({ of_main: '', of_creator: '', fansly: '' })
-  const [saving, setSaving] = useState(false)
-  const [dayData, setDayData] = useState<DayRevenue | null>(null)
-  const [history, setHistory] = useState<DayRevenue[]>([])
+  const [data, setData] = useState<ApiResponse | null>(null)
+  const [yesterdayData, setYesterdayData] = useState<RevenueRow[]>([])
+  const [todayData, setTodayData] = useState<RevenueRow[]>([])
+  const [weekData, setWeekData] = useState<RevenueRow[]>([])
+  const [monthData, setMonthData] = useState<RevenueRow[]>([])
+  const [heroView, setHeroView] = useState<HeroView>('day')
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [showGG, setShowGG] = useState(false)
+  const [ggDeals, setGgDeals] = useState<GGDeal[]>([])
 
-  useEffect(() => {
-    fetchData()
-  }, [selectedDate])
+  const apply = isNet ? 0.8 : 1
 
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
     setLoading(true)
-    try {
-      const [dayRes, histRes] = await Promise.all([
-        fetch(`/api/revenue?date=${selectedDate}`),
-        fetch(`/api/revenue?days=30`),
-      ])
-      if (dayRes.ok) {
-        const d = await dayRes.json()
-        setDayData(d.data || null)
-        if (d.data) {
-          setForm({
-            of_main: String(d.data.of_main || ''),
-            of_creator: String(d.data.of_creator || ''),
-            fansly: String(d.data.fansly || ''),
-          })
-        } else {
-          setForm({ of_main: '', of_creator: '', fansly: '' })
-        }
-      }
-      if (histRes.ok) {
-        const h = await histRes.json()
-        setHistory(h.data || [])
-      }
-    } finally {
-      setLoading(false)
-    }
+    setError(null)
+    const base = `model=${model}&platforms=${platforms.join(',')}`
+    const params = new URLSearchParams({ period, model, platforms: platforms.join(',') })
+    const [res, yesterdayRes, dayRes, weekRes, monthRes] = await Promise.all([
+      fetch(`/api/revenue?${params}`),
+      fetch(`/api/revenue?period=yesterday&${base}`),
+      fetch(`/api/revenue?period=day&${base}`),
+      fetch(`/api/revenue?period=week&${base}`),
+      fetch(`/api/revenue?period=month&${base}`),
+    ])
+    if (!res.ok) { setError('Failed to load data.'); setLoading(false); return }
+    const json = await res.json() as ApiResponse
+    setData(json)
+    if (yesterdayRes.ok) setYesterdayData((await yesterdayRes.json() as ApiResponse).rows)
+    if (dayRes.ok) setTodayData((await dayRes.json() as ApiResponse).rows)
+    if (weekRes.ok) setWeekData((await weekRes.json() as ApiResponse).rows)
+    if (monthRes.ok) setMonthData((await monthRes.json() as ApiResponse).rows)
+    setLoading(false)
+  }, [period, model, platforms])
+
+  useEffect(() => { fetchData() }, [fetchData])
+
+  // Fetch GG deals once on mount (independent of platform/period filters)
+  useEffect(() => {
+    fetch('/api/gg-selling')
+      .then(r => r.json())
+      .then(d => setGgDeals(d.deals ?? []))
+      .catch(() => {})
+  }, [])
+
+  const heroRows = heroView === 'yesterday' ? yesterdayData : heroView === 'day' ? todayData : heroView === 'week' ? weekData : monthData
+
+  // GG raw revenue for the currently selected hero time window
+  const ggHeroRaw = showGG ? (
+    heroView === 'yesterday' ? ggRevForRange(ggDeals, yesterdayStr(), yesterdayStr()) :
+    heroView === 'day'       ? ggRevForRange(ggDeals, todayStr(),     todayStr())     :
+    heroView === 'week'      ? ggRevForRange(ggDeals, weekStartStr(),  todayStr())    :
+                               ggRevForRange(ggDeals, monthStartStr(), todayStr())
+  ) : 0
+
+  const heroEarnings = (heroRows.reduce((s, r) => s + r.total_earnings_gross, 0) + ggHeroRaw) * apply
+  const heroSubs = heroRows.reduce((s, r) => s + r.subscription_gross, 0) * apply
+  const heroTips = heroRows.reduce((s, r) => s + r.tips_gross, 0) * apply
+  const heroMessages = heroRows.reduce((s, r) => s + r.message_gross, 0) * apply
+  const heroNewFans = heroRows.reduce((s, r) => s + r.new_fans, 0)
+
+  // Revenue prediction
+  const now = new Date()
+  const dayOfMonth = now.getDate()
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
+  const daysRemaining = daysInMonth - dayOfMonth
+  // GG revenue for the month-to-date window (used in prediction)
+  const ggMonthRaw = showGG ? ggRevForRange(ggDeals, monthStartStr(), todayStr()) : 0
+  const mtdEarnings = (monthData.reduce((s, r) => s + r.total_earnings_gross, 0) + ggMonthRaw) * apply
+  const dailyAvg = dayOfMonth > 0 ? mtdEarnings / dayOfMonth : 0
+  const predictedTotal = dailyAvg * daysInMonth
+  const monthProgress = Math.round((dayOfMonth / daysInMonth) * 100)
+
+  function togglePlatform(p: string) {
+    setPlatforms(prev => prev.includes(p) ? prev.filter(x => x !== p) : [...prev, p])
   }
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault()
-    setSaving(true)
-    try {
-      const res = await fetch('/api/revenue', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          date: selectedDate,
-          of_main: parseFloat(form.of_main) || 0,
-          of_creator: parseFloat(form.of_creator) || 0,
-          fansly: parseFloat(form.fansly) || 0,
-        }),
-      })
-      if (res.ok) {
-        setFormOpen(false)
-        fetchData()
+  const rows = data?.rows ?? []
+  const trendRows = data?.trendRows ?? []
+
+  // GG revenue for the period selector window (day/week/month)
+  const ggPeriodRaw = showGG ? (
+    period === 'day'   ? ggRevForRange(ggDeals, todayStr(),     todayStr())    :
+    period === 'week'  ? ggRevForRange(ggDeals, weekStartStr(),  todayStr())   :
+                         ggRevForRange(ggDeals, monthStartStr(), todayStr())
+  ) : 0
+
+  const totalEarnings = (rows.reduce((s, r) => s + r.total_earnings_gross, 0) + ggPeriodRaw) * apply
+  const totalSubs = rows.reduce((s, r) => s + r.subscription_gross, 0) * apply
+  const totalTips = rows.reduce((s, r) => s + r.tips_gross, 0) * apply
+  const totalMessages = rows.reduce((s, r) => s + r.message_gross, 0) * apply
+  const totalNewFans = rows.reduce((s, r) => s + r.new_fans, 0)
+
+  // Area chart — 30-day trend
+  const allDates = Array.from(new Set(trendRows.map(r => r.date))).sort()
+  const chartLabels = allDates.map(d => d.slice(5)) // MM-DD
+
+  let lineDatasets
+  if (model === 'all') {
+    const modelNames = Array.from(new Set(trendRows.map(r => r.model_name))).sort()
+    lineDatasets = modelNames.map(m => {
+      const byDate: Record<string, number> = {}
+      trendRows.filter(r => r.model_name === m).forEach(r => { byDate[r.date] = (byDate[r.date] ?? 0) + r.total_earnings_gross * apply })
+      return {
+        label: m,
+        data: allDates.map(d => byDate[d] ?? 0),
+        borderColor: MODEL_COLOURS[m] ?? '#888',
+        backgroundColor: 'transparent',
+        tension: 0.4,
+        pointRadius: 3,
+        pointHoverRadius: 5,
       }
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const NET = isNet ? 0.8 : 1
-
-  const dayTotal = dayData
-    ? ((dayData.of_main + dayData.of_creator + dayData.fansly) * NET)
-    : 0
-
-  const yesterday = history.find(h => h.date === format(subDays(new Date(selectedDate), 1), 'yyyy-MM-dd'))
-  const yesterdayTotal = yesterday
-    ? (yesterday.of_main + yesterday.of_creator + yesterday.fansly) * NET
-    : null
-
-  const dayChange = yesterdayTotal && yesterdayTotal > 0
-    ? ((dayTotal - yesterdayTotal) / yesterdayTotal * 100).toFixed(1)
-    : null
-
-  const sorted30 = [...history].sort((a, b) => a.date.localeCompare(b.date)).slice(-30)
-  const labels = sorted30.map(d => format(new Date(d.date + 'T00:00:00'), 'MMM d'))
-  const totals = sorted30.map(d => ((d.of_main + d.of_creator + d.fansly) * NET))
-
-  const areaData = {
-    labels,
-    datasets: [{
-      label: 'Revenue',
-      data: totals,
-      fill: true,
-      borderColor: '#FF6B00',
+    })
+  } else {
+    const byDate: Record<string, number> = {}
+    trendRows.forEach(r => { byDate[r.date] = (byDate[r.date] ?? 0) + r.total_earnings_gross * apply })
+    lineDatasets = [{
+      label: model,
+      data: allDates.map(d => byDate[d] ?? 0),
+      borderColor: MODEL_COLOURS[model] ?? '#FF6B00',
       backgroundColor: (ctx: { chart: ChartJS }) => {
-        const gradient = ctx.chart.ctx.createLinearGradient(0, 0, 0, 300)
-        gradient.addColorStop(0, 'rgba(255,107,0,0.4)')
-        gradient.addColorStop(1, 'rgba(255,107,0,0.02)')
+        const gradient = ctx.chart.ctx.createLinearGradient(0, 0, 0, 280)
+        gradient.addColorStop(0, `${MODEL_COLOURS[model] ?? '#FF6B00'}40`)
+        gradient.addColorStop(1, `${MODEL_COLOURS[model] ?? '#FF6B00'}05`)
         return gradient
       },
+      fill: true,
       tension: 0.4,
-      pointBackgroundColor: '#FF6B00',
-      pointRadius: 4,
-      pointHoverRadius: 6,
-    }],
+      pointRadius: 3,
+      pointHoverRadius: 5,
+    }]
   }
 
+  const areaData = { labels: chartLabels, datasets: lineDatasets }
   const areaOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
+    responsive: true, maintainAspectRatio: false,
     plugins: {
-      legend: { display: false },
+      legend: { display: model === 'all', labels: { color: '#888', boxWidth: 12, font: { size: 11 } } },
       tooltip: {
-        backgroundColor: '#1a1a1a',
-        borderColor: '#333',
-        borderWidth: 1,
-        titleColor: '#888',
-        bodyColor: '#fff',
-        callbacks: {
-          label: (ctx: { parsed: { y: number } }) => `$${ctx.parsed.y.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-        },
+        backgroundColor: '#1a1a1a', borderColor: '#333', borderWidth: 1,
+        titleColor: '#888', bodyColor: '#fff',
+        callbacks: { label: (ctx: { dataset: { label: string }; parsed: { y: number } }) => ` ${ctx.dataset.label}: ${fmtDec(ctx.parsed.y)}` },
       },
     },
     scales: {
-      x: { grid: { color: '#1a1a1a' }, ticks: { color: '#666' } },
-      y: {
-        grid: { color: '#1a1a1a' }, ticks: {
-          color: '#666',
-          callback: (v: number | string) => `$${Number(v).toLocaleString()}`,
-        }
-      },
+      x: { grid: { color: '#1a1a1a' }, ticks: { color: '#666', maxTicksLimit: 10 } },
+      y: { grid: { color: '#1a1a1a' }, ticks: { color: '#666', callback: (v: number | string) => fmt(Number(v)) } },
     },
   }
 
-  const donutData = {
-    labels: ['OF Main', 'OF Creator', 'Fansly'],
-    datasets: [{
-      data: dayData
-        ? [dayData.of_main * NET, dayData.of_creator * NET, dayData.fansly * NET]
-        : [1, 1, 1],
-      backgroundColor: ['#3B82F6', '#8B5CF6', '#FF6B00'],
-      borderColor: '#111111',
-      borderWidth: 3,
-    }],
+  // Donut chart
+  let donutLabels: string[]
+  let donutValues: number[]
+  let donutColours: string[]
+
+  if (model === 'all') {
+    const byModel: Record<string, number> = {}
+    rows.forEach(r => { byModel[r.model_name] = (byModel[r.model_name] ?? 0) + r.total_earnings_gross * apply })
+    const entries = Object.entries(byModel).sort((a, b) => b[1] - a[1])
+    donutLabels = entries.map(([m]) => m)
+    donutValues = entries.map(([, v]) => v)
+    donutColours = donutLabels.map(m => MODEL_COLOURS[m] ?? '#888')
+  } else {
+    const byPlatform: Record<string, number> = {}
+    rows.forEach(r => { byPlatform[r.platform] = (byPlatform[r.platform] ?? 0) + r.total_earnings_gross * apply })
+    const platLabel = (p: string) => p === 'onlyfans_main' ? 'OnlyFans Main' : p === 'onlyfans_2nd' ? 'OnlyFans 2nd' : p
+    const entries = Object.entries(byPlatform).sort((a, b) => b[1] - a[1])
+    donutLabels = entries.map(([p]) => platLabel(p))
+    donutValues = entries.map(([, v]) => v)
+    donutColours = ['#FF6B00', '#3B82F6', '#22C55E']
   }
 
+  const donutData = {
+    labels: donutLabels,
+    datasets: [{ data: donutValues, backgroundColor: donutColours, borderColor: '#111111', borderWidth: 3 }],
+  }
   const donutOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
+    responsive: true, maintainAspectRatio: false,
     plugins: {
-      legend: {
-        position: 'bottom' as const,
-        labels: { color: '#888', padding: 20, font: { size: 13 } },
-      },
+      legend: { position: 'bottom' as const, labels: { color: '#888', padding: 16, font: { size: 12 } } },
       tooltip: {
-        backgroundColor: '#1a1a1a',
-        borderColor: '#333',
-        borderWidth: 1,
-        bodyColor: '#fff',
+        backgroundColor: '#1a1a1a', borderColor: '#333', borderWidth: 1, bodyColor: '#fff',
         callbacks: {
           label: (ctx: { label: string; parsed: number; dataset: { data: number[] } }) => {
             const total = ctx.dataset.data.reduce((a: number, b: number) => a + b, 0)
             const pct = total > 0 ? (ctx.parsed / total * 100).toFixed(1) : '0.0'
-            return ` ${ctx.label}: $${ctx.parsed.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${pct}%)`
+            return ` ${ctx.label}: ${fmtDec(ctx.parsed)} (${pct}%)`
           },
         },
       },
     },
   }
 
-  const fmt = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  const hasData = rows.length > 0
 
-  const metrics = [
-    { label: 'Subscriptions', value: fmt(0), color: '#3B82F6' },
-    { label: 'Posts Revenue', value: fmt(0), color: '#8B5CF6' },
-    { label: 'Messages Revenue', value: fmt(0), color: '#22C55E' },
-    { label: 'Tips', value: fmt(0), color: '#FFD700' },
-    { label: 'Fansly Revenue', value: fmt(dayData ? dayData.fansly * NET : 0), color: '#FF6B00' },
-    { label: 'Net Total', value: fmt(dayData ? (dayData.of_main + dayData.of_creator + dayData.fansly) * 0.8 : 0), color: '#22C55E' },
-  ]
+  const pillBtn = (active: boolean): React.CSSProperties => ({
+    padding: '6px 14px', borderRadius: 999, border: 'none', cursor: 'pointer', fontSize: 13,
+    background: active ? '#FF6B00' : '#1a1a1a', color: active ? '#fff' : '#888', transition: 'all 0.15s',
+  })
+  const segBtn = (active: boolean): React.CSSProperties => ({
+    padding: '7px 16px', border: 'none', cursor: 'pointer', fontSize: 13,
+    background: active ? '#FF6B00' : '#111111', color: active ? '#fff' : '#888',
+  })
+
+  const todayDate = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 
   return (
     <div>
-      <PageHeader title="Revenue Dashboard" subtitle="Daily earnings across OnlyFans and Fansly." />
-
-      {/* Controls */}
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 28, flexWrap: 'wrap' }}>
-        <input
-          type="date"
-          value={selectedDate}
-          onChange={e => setSelectedDate(e.target.value)}
-          style={{
-            background: '#111111', border: '1px solid #222', borderRadius: 8,
-            padding: '8px 12px', color: '#fff', fontSize: 13,
-          }}
-        />
-        <div style={{ display: 'flex', gap: 0, border: '1px solid #222', borderRadius: 8, overflow: 'hidden' }}>
-          {(['gross', 'net'] as const).map(t => (
-            <button
-              key={t}
-              onClick={() => setIsNet(t === 'net')}
-              style={{
-                padding: '8px 16px', border: 'none', cursor: 'pointer', fontSize: 13,
-                background: (isNet ? 'net' : 'gross') === t ? '#FF6B00' : '#111111',
-                color: (isNet ? 'net' : 'gross') === t ? '#fff' : '#888',
-              }}
-            >
-              {t.charAt(0).toUpperCase() + t.slice(1)}
-            </button>
+      {/* Earnings hero */}
+      <div style={{
+        background: heroView === 'predict'
+          ? 'linear-gradient(135deg, rgba(168,85,247,0.12) 0%, rgba(168,85,247,0.03) 60%)'
+          : 'linear-gradient(135deg, rgba(255,107,0,0.12) 0%, rgba(255,107,0,0.03) 60%)',
+        border: `1px solid ${heroView === 'predict' ? 'rgba(168,85,247,0.25)' : 'rgba(255,107,0,0.2)'}`,
+        borderRadius: 16, padding: '28px 32px', marginBottom: 28, transition: 'all 0.2s',
+      }}>
+        {/* Period switcher */}
+        <div style={{ display: 'flex', gap: 4, marginBottom: 20 }}>
+          {([['yesterday', 'Yesterday'], ['day', 'Today'], ['week', 'This Week'], ['month', 'This Month']] as const).map(([key, label]) => (
+            <button key={key} onClick={() => setHeroView(key)} style={{
+              padding: '5px 14px', borderRadius: 999, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+              background: heroView === key ? '#FF6B00' : 'rgba(255,107,0,0.08)',
+              color: heroView === key ? '#fff' : '#FF6B00',
+              transition: 'all 0.15s',
+            }}>{label}</button>
           ))}
-        </div>
-        <div style={{ display: 'flex', gap: 0, border: '1px solid #222', borderRadius: 8, overflow: 'hidden' }}>
-          {(['area', 'donut'] as const).map(t => (
-            <button
-              key={t}
-              onClick={() => setChartType(t)}
-              style={{
-                padding: '8px 16px', border: 'none', cursor: 'pointer', fontSize: 13,
-                background: chartType === t ? '#FF6B00' : '#111111',
-                color: chartType === t ? '#fff' : '#888',
-              }}
-            >
-              {t.charAt(0).toUpperCase() + t.slice(1)} Chart
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Top row */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, marginBottom: 20 }}>
-        {/* Total card */}
-        <div style={{ background: '#111111', border: '1px solid #222', borderRadius: 12, padding: 28 }}>
-          <p style={{ color: '#888', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.8, margin: '0 0 8px' }}>
-            Total Earnings — {format(new Date(selectedDate + 'T00:00:00'), 'MMMM d, yyyy')}
-          </p>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-            <span style={{ color: '#FF6B00', fontSize: 44, fontWeight: 800, lineHeight: 1 }}>
-              {loading ? '—' : fmt(dayTotal)}
-            </span>
-            {dayChange !== null && (
-              <span style={{ color: parseFloat(dayChange) >= 0 ? '#22C55E' : '#EF4444', fontSize: 14, fontWeight: 600 }}>
-                {parseFloat(dayChange) >= 0 ? '↑' : '↓'} {Math.abs(parseFloat(dayChange))}%
-              </span>
-            )}
-          </div>
-          <div style={{ display: 'flex', gap: 20, marginTop: 20 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#3B82F6', display: 'inline-block' }} />
-              <span style={{ color: '#888', fontSize: 13 }}>OF Main</span>
-              <span style={{ color: '#fff', fontSize: 13, fontWeight: 600, marginLeft: 4 }}>
-                {dayData ? fmt(dayData.of_main * NET) : '$0.00'}
-              </span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#8B5CF6', display: 'inline-block' }} />
-              <span style={{ color: '#888', fontSize: 13 }}>OF Creator</span>
-              <span style={{ color: '#fff', fontSize: 13, fontWeight: 600, marginLeft: 4 }}>
-                {dayData ? fmt(dayData.of_creator * NET) : '$0.00'}
-              </span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#FF6B00', display: 'inline-block' }} />
-              <span style={{ color: '#888', fontSize: 13 }}>Fansly</span>
-              <span style={{ color: '#fff', fontSize: 13, fontWeight: 600, marginLeft: 4 }}>
-                {dayData ? fmt(dayData.fansly * NET) : '$0.00'}
-              </span>
-            </div>
-          </div>
+          <button onClick={() => setHeroView('predict')} style={{
+            padding: '5px 14px', borderRadius: 999, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+            background: heroView === 'predict' ? '#A855F7' : 'rgba(168,85,247,0.08)',
+            color: heroView === 'predict' ? '#fff' : '#A855F7',
+            transition: 'all 0.15s', marginLeft: 4,
+          }}>Predicted</button>
         </div>
 
-        {/* Metric cards */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-          {metrics.map(m => (
-            <div key={m.label} style={{ background: '#111111', border: '1px solid #222', borderRadius: 12, padding: '16px 18px' }}>
-              <p style={{ color: '#888', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.7, margin: '0 0 6px' }}>{m.label}</p>
-              <p style={{ color: m.color, fontSize: 18, fontWeight: 700, margin: 0 }}>{m.value}</p>
+        {heroView !== 'predict' ? (
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 20 }}>
+            <div>
+              <p style={{ color: '#666', fontSize: 12, textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 8px' }}>
+                Total earnings — {heroView === 'yesterday' ? 'yesterday' : heroView === 'day' ? 'today' : heroView === 'week' ? 'this week' : 'this month'}
+              </p>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+                <span style={{ color: '#FF6B00', fontSize: 56, fontWeight: 800, fontFamily: 'monospace', lineHeight: 1, letterSpacing: -2 }}>
+                  {fmtDec(heroEarnings)}
+                </span>
+                {isNet && <span style={{ color: '#555', fontSize: 14 }}>net</span>}
+              </div>
+              <p style={{ color: '#555', fontSize: 12, margin: '8px 0 0' }}>{todayDate}</p>
             </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Manual Input */}
-      <div style={{ background: '#111111', border: '1px solid #222', borderRadius: 12, marginBottom: 20, overflow: 'hidden' }}>
-        <button
-          onClick={() => setFormOpen(v => !v)}
-          style={{
-            width: '100%', padding: '16px 24px', background: 'none', border: 'none',
-            color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer',
-            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-          }}
-        >
-          <span>Manual Input for {format(new Date(selectedDate + 'T00:00:00'), 'MMMM d, yyyy')}</span>
-          <span style={{ color: '#888', fontSize: 18 }}>{formOpen ? '−' : '+'}</span>
-        </button>
-        {formOpen && (
-          <form onSubmit={handleSave} style={{ padding: '0 24px 24px' }}>
-            <div style={{ display: 'flex', gap: 16, marginBottom: 16 }}>
+            <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
               {[
-                { key: 'of_main', label: 'OnlyFans Main ($)' },
-                { key: 'of_creator', label: 'OnlyFans Creator ($)' },
-                { key: 'fansly', label: 'Fansly ($)' },
-              ].map(({ key, label }) => (
-                <div key={key} style={{ flex: 1 }}>
-                  <label style={{ display: 'block', color: '#888', fontSize: 12, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.7 }}>
-                    {label}
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={form[key as keyof FormValues]}
-                    onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))}
-                    placeholder="0.00"
-                    style={{
-                      width: '100%', background: '#1a1a1a', border: '1px solid #333',
-                      borderRadius: 8, padding: '10px 12px', color: '#fff', fontSize: 14,
-                    }}
-                  />
+                { label: 'Subscriptions', value: fmtDec(heroSubs) },
+                { label: 'Tips', value: fmtDec(heroTips) },
+                { label: 'Messages', value: fmtDec(heroMessages) },
+                { label: 'New Fans', value: heroNewFans.toLocaleString() },
+              ].map(({ label, value }) => (
+                <div key={label} style={{ textAlign: 'right' }}>
+                  <p style={{ color: '#555', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.7, margin: '0 0 4px' }}>{label}</p>
+                  <p style={{ color: '#ccc', fontSize: 18, fontWeight: 700, fontFamily: 'monospace', margin: 0 }}>{value}</p>
                 </div>
               ))}
             </div>
-            <button
-              type="submit"
-              disabled={saving}
-              style={{
-                background: '#FF6B00', color: '#fff', border: 'none', borderRadius: 8,
-                padding: '10px 24px', fontSize: 14, fontWeight: 600, cursor: 'pointer',
-                opacity: saving ? 0.7 : 1,
-              }}
-            >
-              {saving ? 'Saving...' : 'Save'}
-            </button>
-          </form>
+          </div>
+        ) : (
+          /* ── Prediction view ── */
+          <div>
+            <p style={{ color: 'rgba(168,85,247,0.7)', fontSize: 12, textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 8px' }}>
+              Projected month-end revenue — {now.toLocaleString('en-US', { month: 'long', year: 'numeric' })}
+            </p>
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 24 }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+                  <span style={{ color: '#A855F7', fontSize: 56, fontWeight: 800, fontFamily: 'monospace', lineHeight: 1, letterSpacing: -2 }}>
+                    {fmtDec(predictedTotal)}
+                  </span>
+                  {isNet && <span style={{ color: '#555', fontSize: 14 }}>net</span>}
+                </div>
+                <p style={{ color: '#666', fontSize: 12, margin: '10px 0 16px' }}>
+                  Based on {fmtDec(dailyAvg)}/day avg over {dayOfMonth} day{dayOfMonth !== 1 ? 's' : ''} · {daysRemaining} day{daysRemaining !== 1 ? 's' : ''} remaining
+                </p>
+                {/* Progress bar */}
+                <div style={{ width: 320 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                    <span style={{ color: '#666', fontSize: 11 }}>Day {dayOfMonth} of {daysInMonth}</span>
+                    <span style={{ color: '#A855F7', fontSize: 11, fontWeight: 600 }}>{monthProgress}% through month</span>
+                  </div>
+                  <div style={{ background: 'rgba(168,85,247,0.12)', borderRadius: 999, height: 6, overflow: 'hidden' }}>
+                    <div style={{
+                      background: 'linear-gradient(90deg, #A855F7, #C084FC)',
+                      width: `${monthProgress}%`, height: '100%', borderRadius: 999,
+                      transition: 'width 0.4s ease',
+                    }} />
+                  </div>
+                  {/* Predicted fill overlay label */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6 }}>
+                    <span style={{ color: '#555', fontSize: 11 }}>{fmtDec(mtdEarnings)} earned</span>
+                    <span style={{ color: '#555', fontSize: 11 }}>{fmtDec(predictedTotal - mtdEarnings)} projected remaining</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right side stat pills */}
+              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                {[
+                  { label: 'MTD Actual', value: fmtDec(mtdEarnings), accent: false },
+                  { label: 'Daily Avg', value: fmtDec(dailyAvg), accent: false },
+                  { label: 'Days Left', value: String(daysRemaining), accent: false },
+                  { label: 'Days in Month', value: String(daysInMonth), accent: false },
+                ].map(({ label, value }) => (
+                  <div key={label} style={{
+                    background: 'rgba(168,85,247,0.08)', border: '1px solid rgba(168,85,247,0.2)',
+                    borderRadius: 10, padding: '12px 18px', textAlign: 'center',
+                  }}>
+                    <p style={{ color: 'rgba(168,85,247,0.6)', fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.7, margin: '0 0 4px' }}>{label}</p>
+                    <p style={{ color: '#ddd', fontSize: 18, fontWeight: 700, fontFamily: 'monospace', margin: 0 }}>{value}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
         )}
       </div>
 
-      {/* Chart */}
-      <div style={{ background: '#111111', border: '1px solid #222', borderRadius: 12, padding: 28 }}>
-        <h3 style={{ color: '#fff', fontSize: 15, fontWeight: 600, margin: '0 0 20px' }}>
-          {chartType === 'area' ? '30-Day Revenue' : `Revenue Split — ${format(new Date(selectedDate + 'T00:00:00'), 'MMMM d, yyyy')}`}
-        </h3>
-        <div style={{ height: 320 }}>
-          {chartType === 'area'
-            ? <Line data={areaData} options={areaOptions as Parameters<typeof Line>[0]['options']} />
-            : <Doughnut data={donutData} options={donutOptions as Parameters<typeof Doughnut>[0]['options']} />
-          }
+      {/* Controls */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginBottom: 28 }}>
+
+        {/* Model pills */}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button onClick={() => setModel('all')} style={pillBtn(model === 'all')}>All Models</button>
+          {MODELS.map(m => (
+            <button key={m} onClick={() => setModel(m)} style={pillBtn(model === m)}>{m}</button>
+          ))}
+        </div>
+
+        {/* Period toggle */}
+        <div style={{ display: 'flex', border: '1px solid #222', borderRadius: 8, overflow: 'hidden' }}>
+          {(['day', 'week', 'month'] as Period[]).map(p => (
+            <button key={p} onClick={() => setPeriod(p)} style={segBtn(period === p)}>
+              {p.charAt(0).toUpperCase() + p.slice(1)}
+            </button>
+          ))}
+        </div>
+
+        {/* Platform pills */}
+        <div style={{ display: 'flex', gap: 6 }}>
+          {[
+            { id: 'onlyfans_main', label: 'OnlyFans' },
+            { id: 'onlyfans_2nd', label: 'OnlyFans 2nd' },
+            { id: 'fansly', label: 'Fansly' },
+          ].map(pl => (
+            <button key={pl.id} onClick={() => togglePlatform(pl.id)} style={{
+              padding: '6px 14px', borderRadius: 999, border: `1px solid ${platforms.includes(pl.id) ? '#FF6B00' : '#333'}`,
+              cursor: 'pointer', fontSize: 13, background: platforms.includes(pl.id) ? 'rgba(255,107,0,0.1)' : 'transparent',
+              color: platforms.includes(pl.id) ? '#FF6B00' : '#555',
+            }}>{pl.label}</button>
+          ))}
+          {/* GG Selling toggle */}
+          <button onClick={() => setShowGG(prev => !prev)} style={{
+            padding: '6px 14px', borderRadius: 999,
+            border: `1px solid ${showGG ? '#EAB308' : '#333'}`,
+            cursor: 'pointer', fontSize: 13,
+            background: showGG ? 'rgba(234,179,8,0.12)' : 'transparent',
+            color: showGG ? '#EAB308' : '#555',
+            fontWeight: showGG ? 600 : 400,
+            transition: 'all 0.15s',
+          }}>GG&apos;s</button>
+        </div>
+
+        {/* Gross / Net */}
+        <div style={{ display: 'flex', border: '1px solid #222', borderRadius: 8, overflow: 'hidden', marginLeft: 'auto' }}>
+          <button onClick={() => setIsNet(false)} style={segBtn(!isNet)}>Gross</button>
+          <button onClick={() => setIsNet(true)} style={segBtn(isNet)}>Net</button>
         </div>
       </div>
+
+      {loading && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 200, color: '#555', fontSize: 14 }}>
+          Loading…
+        </div>
+      )}
+
+      {error && (
+        <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '14px 20px' }}>
+          <p style={{ color: '#EF4444', fontSize: 14, margin: 0 }}>{error}</p>
+        </div>
+      )}
+
+      {!loading && !error && !hasData && (
+        <div style={{ background: '#111111', border: '1px solid #222', borderRadius: 12, padding: 60, textAlign: 'center' }}>
+          <p style={{ color: '#555', fontSize: 32, margin: '0 0 12px' }}>📊</p>
+          <p style={{ color: '#888', fontSize: 15, fontWeight: 600, margin: '0 0 6px' }}>No data for this period</p>
+          <p style={{ color: '#555', fontSize: 13, margin: '0 0 20px' }}>Upload a file in CSV Import to get started.</p>
+          <a href="/dashboard/csv-import" style={{
+            background: '#FF6B00', color: '#fff', borderRadius: 8,
+            padding: '10px 20px', fontSize: 14, fontWeight: 600, textDecoration: 'none',
+          }}>Go to CSV Import</a>
+        </div>
+      )}
+
+      {!loading && !error && hasData && (
+        <div>
+          {/* Metric cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 16, marginBottom: 24 }}>
+            {[
+              { label: 'Total Earnings', value: fmt(totalEarnings), sub: isNet ? 'after 20% fee' : 'gross' },
+              { label: 'Subscriptions', value: fmt(totalSubs), sub: undefined },
+              { label: 'Tips', value: fmt(totalTips), sub: undefined },
+              { label: 'Messages', value: fmt(totalMessages), sub: undefined },
+              { label: 'New Fans', value: totalNewFans.toLocaleString(), sub: undefined },
+            ].map(m => (
+              <div key={m.label} style={{ background: '#111111', border: '1px solid #222', borderRadius: 12, padding: '18px 20px' }}>
+                <p style={{ color: '#666', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.7, margin: '0 0 6px' }}>{m.label}</p>
+                <p style={{ color: '#fff', fontSize: 22, fontWeight: 700, fontFamily: 'monospace', margin: 0 }}>{m.value}</p>
+                {m.sub && <p style={{ color: '#555', fontSize: 11, margin: '4px 0 0' }}>{m.sub}</p>}
+              </div>
+            ))}
+          </div>
+
+          {/* Charts */}
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 20 }}>
+            {/* Area chart */}
+            <div style={{ background: '#111111', border: '1px solid #222', borderRadius: 12, padding: 24 }}>
+              <p style={{ color: '#888', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.7, margin: '0 0 20px' }}>30-Day Trend</p>
+              <div style={{ height: 280 }}>
+                {allDates.length > 0
+                  ? <Line data={areaData} options={areaOptions as Parameters<typeof Line>[0]['options']} />
+                  : <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#555', fontSize: 13 }}>No trend data</div>
+                }
+              </div>
+            </div>
+
+            {/* Donut chart */}
+            <div style={{ background: '#111111', border: '1px solid #222', borderRadius: 12, padding: 24 }}>
+              <p style={{ color: '#888', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.7, margin: '0 0 20px' }}>
+                {model === 'all' ? 'By Model' : 'By Platform'}
+              </p>
+              <div style={{ height: 280 }}>
+                {donutValues.length > 0
+                  ? <Doughnut data={donutData} options={donutOptions as Parameters<typeof Doughnut>[0]['options']} />
+                  : <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#555', fontSize: 13 }}>No data</div>
+                }
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

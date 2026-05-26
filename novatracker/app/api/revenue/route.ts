@@ -1,58 +1,58 @@
 import { NextRequest } from 'next/server'
-import { supabase } from '@/lib/supabase'
-import { subDays, format } from 'date-fns'
+import { getSupabase } from '@/lib/supabase'
+import { startOfWeek, endOfWeek, startOfMonth, endOfMonth, format, subDays } from 'date-fns'
 
 export async function GET(request: NextRequest) {
+  const sb = getSupabase()
   const { searchParams } = request.nextUrl
-  const date = searchParams.get('date')
-  const days = searchParams.get('days')
+  const period = searchParams.get('period') ?? 'month'
+  const model = searchParams.get('model') ?? 'all'
+  const platforms = searchParams.get('platforms') ?? 'onlyfans_main,onlyfans_2nd'
 
-  if (date) {
-    const { data, error } = await supabase
-      .from('revenue_daily')
-      .select('*')
-      .eq('date', date)
-      .limit(1)
-      .maybeSingle()
+  const today = new Date()
+  let dateFrom: string
+  let dateTo: string
 
-    if (error) return Response.json({ error: error.message }, { status: 500 })
-    return Response.json({ data })
+  if (period === 'yesterday') {
+    dateFrom = dateTo = format(subDays(today, 1), 'yyyy-MM-dd')
+  } else if (period === 'day') {
+    dateFrom = dateTo = format(today, 'yyyy-MM-dd')
+  } else if (period === 'week') {
+    dateFrom = format(startOfWeek(today, { weekStartsOn: 1 }), 'yyyy-MM-dd')
+    dateTo = format(endOfWeek(today, { weekStartsOn: 1 }), 'yyyy-MM-dd')
+  } else {
+    dateFrom = format(startOfMonth(today), 'yyyy-MM-dd')
+    dateTo = format(endOfMonth(today), 'yyyy-MM-dd')
   }
 
-  if (days) {
-    const since = format(subDays(new Date(), parseInt(days)), 'yyyy-MM-dd')
-    const { data, error } = await supabase
-      .from('revenue_daily')
-      .select('*')
-      .gte('date', since)
-      .order('date', { ascending: true })
+  const platformList = platforms.split(',').filter(Boolean)
 
-    if (error) return Response.json({ error: error.message }, { status: 500 })
-    return Response.json({ data: data || [] })
-  }
-
-  const { data, error } = await supabase
+  let query = sb
     .from('revenue_daily')
     .select('*')
-    .order('date', { ascending: false })
-    .limit(100)
+    .gte('date', dateFrom)
+    .lte('date', dateTo)
+    .in('platform', platformList)
+    .order('date', { ascending: true })
 
+  if (model !== 'all') query = query.eq('model_name', model)
+
+  const { data, error } = await query
   if (error) return Response.json({ error: error.message }, { status: 500 })
-  return Response.json({ data: data || [] })
-}
 
-export async function POST(request: NextRequest) {
-  const body = await request.json()
-  const { date, model, of_main, of_creator, fansly } = body
-
-  const { data, error } = await supabase
+  // 30-day trend for charts
+  const thirtyDaysAgo = format(subDays(today, 30), 'yyyy-MM-dd')
+  let trendQuery = sb
     .from('revenue_daily')
-    .upsert({ date, model: model || null, of_main: of_main || 0, of_creator: of_creator || 0, fansly: fansly || 0 }, {
-      onConflict: 'date,model',
-    })
-    .select()
-    .single()
+    .select('date,model_name,platform,total_earnings_gross,tips_gross,message_gross,subscription_gross,new_fans')
+    .gte('date', thirtyDaysAgo)
+    .in('platform', platformList)
+    .order('date', { ascending: true })
 
-  if (error) return Response.json({ error: error.message }, { status: 500 })
-  return Response.json({ data })
+  if (model !== 'all') trendQuery = trendQuery.eq('model_name', model)
+
+  const { data: trendData, error: trendError } = await trendQuery
+  if (trendError) return Response.json({ error: trendError.message }, { status: 500 })
+
+  return Response.json({ rows: data ?? [], trendRows: trendData ?? [], dateFrom, dateTo })
 }

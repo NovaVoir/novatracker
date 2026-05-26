@@ -112,3 +112,20 @@ GRANT ALL ON paidgg TO authenticated;
 GRANT ALL ON ads TO authenticated;
 GRANT ALL ON daily_logs TO authenticated;
 GRANT ALL ON miscellaneous TO authenticated;
+
+-- Tracking Snapshots (append-only, one row per link per CSV import)
+CREATE TABLE IF NOT EXISTS tracking_snapshots (
+  id BIGSERIAL PRIMARY KEY,
+  tracking_link TEXT NOT NULL,
+  model TEXT,
+  subs_received INTEGER NOT NULL DEFAULT 0,
+  snapped_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS tracking_snapshots_link_idx ON tracking_snapshots (tracking_link);
+CREATE INDEX IF NOT EXISTS tracking_snapshots_snapped_idx ON tracking_snapshots (snapped_at);
+
+GRANT ALL ON tracking_snapshots TO anon;
+GRANT ALL ON tracking_snapshots TO authenticated;
+GRANT ALL ON SEQUENCE tracking_snapshots_id_seq TO anon;
+GRANT ALL ON SEQUENCE tracking_snapshots_id_seq TO authenticated;

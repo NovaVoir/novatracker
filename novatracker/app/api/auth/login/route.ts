@@ -4,7 +4,14 @@ import { signToken, COOKIE_NAME } from '@/lib/auth'
 export async function POST(request: NextRequest) {
   const { username, password } = await request.json()
 
-  if (username !== 'hamish' || password !== 'novatracker2024') {
+  const USERS = [
+    { username: 'hamish',  password: 'novatracker2024' },
+    { username: 'Archie',  password: 'Novavoir123' },
+    { username: 'Danelle', password: 'danelle2024' },
+  ]
+
+  const user = USERS.find(u => u.username.toLowerCase() === username.toLowerCase() && u.password === password)
+  if (!user) {
     return Response.json({ error: 'Invalid credentials' }, { status: 401 })
   }
 

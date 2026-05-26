@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
+import { useRefreshKey } from '@/contexts/RefreshContext'
 import { format } from 'date-fns'
 import PageHeader from '@/components/PageHeader'
 import ModelFilter from '@/components/ModelFilter'
@@ -33,6 +34,7 @@ const TYPE_COLORS: Record<string, string> = {
 }
 
 export default function DailyLogPage() {
+  const refreshKey = useRefreshKey()
   const [model, setModel] = useState('All Models')
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [loading, setLoading] = useState(true)
@@ -92,7 +94,7 @@ export default function DailyLogPage() {
     }
   }
 
-  useEffect(() => { fetchLogs() }, [fetchLogs])
+  useEffect(() => { fetchLogs() }, [fetchLogs, refreshKey])
 
   useEffect(() => {
     fetchTrackingLinks(form.model)

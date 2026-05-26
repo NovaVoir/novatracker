@@ -1,11 +1,12 @@
 import { NextRequest } from 'next/server'
-import { supabase } from '@/lib/supabase'
+import { getSupabase } from '@/lib/supabase'
 
 export async function GET(request: NextRequest) {
+  const sb = getSupabase()
   const { searchParams } = request.nextUrl
   const model = searchParams.get('model')
 
-  let query = supabase.from('miscellaneous').select('*').order('imported_date', { ascending: false })
+  let query = sb.from('miscellaneous').select('*').order('imported_date', { ascending: false })
   if (model && model !== 'All Models') query = query.eq('model', model)
 
   const { data, error } = await query
@@ -14,13 +15,14 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  const sb = getSupabase()
   const body = await request.json()
-  const { id, assign_to, ...payload } = body
+  const { id, assign_to } = body
 
   if (assign_to === 'GG Swap') {
-    const { data: row } = await supabase.from('miscellaneous').select('*').eq('id', id).single()
+    const { data: row } = await sb.from('miscellaneous').select('*').eq('id', id).single()
     if (row) {
-      await supabase.from('swaps').insert({
+      await sb.from('swaps').insert({
         partner_name: row.partner_or_provider || row.tracking_link,
         model: row.model,
         tracking_link: row.tracking_link,
@@ -32,12 +34,12 @@ export async function PUT(request: NextRequest) {
         page_size: row.page_size,
         status: row.status || 'active',
       })
-      await supabase.from('miscellaneous').delete().eq('id', id)
+      await sb.from('miscellaneous').delete().eq('id', id)
     }
   } else if (assign_to === 'Paid GG') {
-    const { data: row } = await supabase.from('miscellaneous').select('*').eq('id', id).single()
+    const { data: row } = await sb.from('miscellaneous').select('*').eq('id', id).single()
     if (row) {
-      await supabase.from('paidgg').insert({
+      await sb.from('paidgg').insert({
         provider_name: row.partner_or_provider || row.tracking_link,
         model: row.model,
         tracking_link: row.tracking_link,
@@ -48,12 +50,12 @@ export async function PUT(request: NextRequest) {
         page_size: row.page_size,
         status: row.status || 'active',
       })
-      await supabase.from('miscellaneous').delete().eq('id', id)
+      await sb.from('miscellaneous').delete().eq('id', id)
     }
   } else if (assign_to === 'Paid Ads') {
-    const { data: row } = await supabase.from('miscellaneous').select('*').eq('id', id).single()
+    const { data: row } = await sb.from('miscellaneous').select('*').eq('id', id).single()
     if (row) {
-      await supabase.from('ads').insert({
+      await sb.from('ads').insert({
         campaign_name: row.tracking_link,
         platform: 'Other',
         model: row.model,
@@ -63,10 +65,10 @@ export async function PUT(request: NextRequest) {
         start_date: row.start_date,
         status: row.status || 'active',
       })
-      await supabase.from('miscellaneous').delete().eq('id', id)
+      await sb.from('miscellaneous').delete().eq('id', id)
     }
   } else {
-    const { error } = await supabase.from('miscellaneous').update(payload).eq('id', id)
+    const { error } = await sb.from('miscellaneous').update(body).eq('id', id)
     if (error) return Response.json({ error: error.message }, { status: 500 })
   }
 

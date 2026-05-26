@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
+import { useRefreshKey } from '@/contexts/RefreshContext'
 import { format } from 'date-fns'
 import PageHeader from '@/components/PageHeader'
 import ModelFilter from '@/components/ModelFilter'
@@ -13,6 +14,7 @@ interface MiscEntry {
 }
 
 export default function MiscellaneousPage() {
+  const refreshKey = useRefreshKey()
   const [model, setModel] = useState('All Models')
   const [entries, setEntries] = useState<MiscEntry[]>([])
   const [loading, setLoading] = useState(true)
@@ -29,7 +31,7 @@ export default function MiscellaneousPage() {
     setLoading(false)
   }, [model])
 
-  useEffect(() => { fetchData() }, [fetchData])
+  useEffect(() => { fetchData() }, [fetchData, refreshKey])
 
   async function handleAssign(entry: MiscEntry) {
     const assign_to = assignments[entry.id]
