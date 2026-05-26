@@ -57,9 +57,21 @@ const PLATFORM_LABEL: Record<Platform, string> = {
 }
 
 const PLATFORM_COLOR: Record<Platform, string> = {
-  onlyfans_main: '#00AFF0',
-  onlyfans_2nd:  '#8B5CF6',
-  fansly:        '#1DA1F2',
+  onlyfans_main: '#00AFF0', // OnlyFans light blue
+  onlyfans_2nd:  '#9333EA', // Purple
+  fansly:        '#FF3EA5', // Fansly pink
+}
+
+// Row background tints & left-border accents per platform
+const PLATFORM_ROW_BG: Record<Platform, string> = {
+  onlyfans_main: 'rgba(0,175,240,0.06)',
+  onlyfans_2nd:  'rgba(147,51,234,0.06)',
+  fansly:        'rgba(255,62,165,0.06)',
+}
+const PLATFORM_BORDER_COLOR: Record<Platform, string> = {
+  onlyfans_main: 'rgba(0,175,240,0.35)',
+  onlyfans_2nd:  'rgba(147,51,234,0.35)',
+  fansly:        'rgba(255,62,165,0.35)',
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -127,7 +139,7 @@ function Toggle({ options, value, onChange }: {
 
 // ── Model card ────────────────────────────────────────────────────────────────
 function ModelCard({
-  model, deal, platforms, useGross, showPredicted, dayOfMonth, daysInMonth, runningCost,
+  model, deal, platforms, useGross, showPredicted, dayOfMonth, daysInMonth, runningCost, photoUrl,
 }: {
   model: string
   deal: Deal
@@ -137,6 +149,7 @@ function ModelCard({
   dayOfMonth: number
   daysInMonth: number
   runningCost: number
+  photoUrl?: string | null
 }) {
   const [expanded, setExpanded] = useState(true)
 
@@ -186,15 +199,27 @@ function ModelCard({
           background: '#0d0d0d',
         }}
       >
-        {/* Model name */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '0 0 auto' }}>
-          <div style={{
-            width: 38, height: 38, borderRadius: '50%', background: `${GREEN}18`,
-            border: `1.5px solid ${GREEN}33`, display: 'flex', alignItems: 'center',
-            justifyContent: 'center', fontWeight: 800, fontSize: 14, color: GREEN, flexShrink: 0,
-          }}>
-            {model[0]}
-          </div>
+        {/* Model name + photo */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: '0 0 auto' }}>
+          {photoUrl ? (
+            <img
+              src={photoUrl}
+              alt={model}
+              style={{
+                width: 44, height: 44, borderRadius: '50%', objectFit: 'cover', flexShrink: 0,
+                border: `2px solid ${GREEN}44`,
+                boxShadow: `0 0 0 3px ${GREEN}18`,
+              }}
+            />
+          ) : (
+            <div style={{
+              width: 44, height: 44, borderRadius: '50%', background: `${GREEN}18`,
+              border: `2px solid ${GREEN}33`, display: 'flex', alignItems: 'center',
+              justifyContent: 'center', fontWeight: 800, fontSize: 16, color: GREEN, flexShrink: 0,
+            }}>
+              {model[0]}
+            </div>
+          )}
           <div>
             <p style={{ margin: 0, color: '#fff', fontSize: 15, fontWeight: 800 }}>{model}</p>
             <p style={{ margin: '2px 0 0', color: '#555', fontSize: 11 }}>{dealBadge}</p>
@@ -267,6 +292,7 @@ function ModelCard({
             const dAgencyRev  = showPredicted ? project(agencyRev) : agencyRev
             const dModelRev   = showPredicted ? project(modelRev)  : modelRev
             const isLast      = i === perPlatform.length - 1
+            const pColor      = PLATFORM_COLOR[p]
 
             return (
               <div key={p} style={{
@@ -274,15 +300,22 @@ function ModelCard({
                 gridTemplateColumns: '180px 1fr 1fr 1fr 1fr',
                 padding: '14px 24px',
                 borderBottom: isLast ? 'none' : `1px solid ${BORDER}`,
+                borderLeft: `3px solid ${PLATFORM_BORDER_COLOR[p]}`,
+                background: PLATFORM_ROW_BG[p],
                 alignItems: 'center',
               }}>
                 {/* Account name */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <PlatformDot p={p} />
-                  <div>
-                    <p style={{ margin: 0, color: '#ccc', fontSize: 13, fontWeight: 600 }}>{PLATFORM_LABEL[p]}</p>
-                    <p style={{ margin: '2px 0 0', color: '#444', fontSize: 10 }}>{platformDealLabel(deal, p)} agency</p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  {/* Platform icon pill */}
+                  <div style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 6,
+                    background: pColor + '18', border: `1px solid ${pColor}40`,
+                    borderRadius: 8, padding: '4px 10px',
+                  }}>
+                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: pColor, display: 'inline-block', flexShrink: 0 }} />
+                    <span style={{ color: pColor, fontSize: 12, fontWeight: 700, letterSpacing: 0.2 }}>{PLATFORM_LABEL[p]}</span>
                   </div>
+                  <p style={{ margin: 0, color: '#555', fontSize: 10 }}>{platformDealLabel(deal, p)} agency</p>
                 </div>
 
                 {/* Gross */}
@@ -291,7 +324,7 @@ function ModelCard({
                 </p>
 
                 {/* Net */}
-                <p style={{ margin: 0, color: '#888', fontSize: 13, fontWeight: 600, fontFamily: 'monospace', textAlign: 'right' }}>
+                <p style={{ margin: 0, color: '#aaa', fontSize: 13, fontWeight: 600, fontFamily: 'monospace', textAlign: 'right' }}>
                   {fmtDec(showPredicted ? project(net) : net)}
                 </p>
 
@@ -300,7 +333,7 @@ function ModelCard({
                   <p style={{ margin: 0, color: ORANGE, fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>
                     {fmtDec(dAgencyRev)}
                   </p>
-                  <p style={{ margin: '2px 0 0', color: '#444', fontSize: 10 }}>
+                  <p style={{ margin: '2px 0 0', color: '#555', fontSize: 10 }}>
                     {Math.round(agencyPct * 100)}% of {useGross ? 'gross' : 'net'}
                   </p>
                 </div>
@@ -309,15 +342,15 @@ function ModelCard({
                 <div style={{ textAlign: 'right' }}>
                   {deal.type === 'split' ? (
                     <>
-                      <p style={{ margin: 0, color: '#666', fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>
+                      <p style={{ margin: 0, color: '#888', fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>
                         {fmtDec(dModelRev)}
                       </p>
-                      <p style={{ margin: '2px 0 0', color: '#444', fontSize: 10 }}>
+                      <p style={{ margin: '2px 0 0', color: '#555', fontSize: 10 }}>
                         {Math.round((1 - agencyPct) * 100)}% to model
                       </p>
                     </>
                   ) : (
-                    <p style={{ margin: 0, color: '#333', fontSize: 12, fontStyle: 'italic' }}>salary model</p>
+                    <p style={{ margin: 0, color: '#444', fontSize: 12, fontStyle: 'italic' }}>salary model</p>
                   )}
                 </div>
               </div>
@@ -369,6 +402,7 @@ export default function ModelOverviewPage() {
   const refreshKey     = useRefreshKey()
   const [data, setData]               = useState<Record<string, Record<string, { gross: number }>>>({})
   const [costs, setCosts]             = useState<CostRow[]>([])
+  const [photos, setPhotos]           = useState<Record<string, string | null>>({}) // model name → photo_url
   const [dayOfMonth, setDayOfMonth]   = useState(1)
   const [daysInMonth, setDaysInMonth] = useState(30)
   const [loading, setLoading]         = useState(true)
@@ -386,14 +420,21 @@ export default function ModelOverviewPage() {
   }, [])
 
   const loadData = useCallback(async () => {
-    const [revJson, costsJson] = await Promise.all([
+    const [revJson, costsJson, modelsJson] = await Promise.all([
       fetch('/api/model-revenue').then(r => r.json()),
       fetch('/api/running-costs').then(r => r.json()),
+      fetch('/api/models').then(r => r.json()),
     ])
     setData(revJson.data ?? {})
     setDayOfMonth(revJson.dayOfMonth ?? 1)
     setDaysInMonth(revJson.daysInMonth ?? 30)
     setCosts(Array.isArray(costsJson) ? costsJson : [])
+    // Build name → photo_url map
+    const photoMap: Record<string, string | null> = {}
+    for (const m of (modelsJson.models ?? [])) {
+      photoMap[m.name] = m.photo_url ?? null
+    }
+    setPhotos(photoMap)
     setLoading(false)
   }, [])
 
@@ -643,15 +684,21 @@ export default function ModelOverviewPage() {
               dayOfMonth={dayOfMonth}
               daysInMonth={daysInMonth}
               runningCost={runningCostForModel(model)}
+              photoUrl={photos[model] ?? null}
             />
           ))}
 
           {/* ── Legend ── */}
-          <div style={{ marginTop: 24, display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ marginTop: 24, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
             {PLATFORM_ORDER.map(p => (
-              <div key={p} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <PlatformDot p={p} />
-                <span style={{ color: '#555', fontSize: 11 }}>{PLATFORM_LABEL[p]}</span>
+              <div key={p} style={{
+                display: 'inline-flex', alignItems: 'center', gap: 6,
+                background: PLATFORM_COLOR[p] + '18',
+                border: `1px solid ${PLATFORM_COLOR[p]}40`,
+                borderRadius: 8, padding: '5px 12px',
+              }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: PLATFORM_COLOR[p], display: 'inline-block' }} />
+                <span style={{ color: PLATFORM_COLOR[p], fontSize: 12, fontWeight: 700 }}>{PLATFORM_LABEL[p]}</span>
               </div>
             ))}
             <span style={{ color: '#333', fontSize: 11, marginLeft: 8 }}>
