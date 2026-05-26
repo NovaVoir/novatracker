@@ -17,7 +17,7 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const sb = getSupabase()
   const body = await request.json()
-  const { name, amount, cost_type, model_name, frequency, notes } = body
+  const { name, amount, cost_type, model_name, frequency, notes, cost_date } = body
 
   if (!name || amount === undefined) {
     return Response.json({ error: 'name and amount required' }, { status: 400 })
@@ -32,6 +32,7 @@ export async function POST(request: NextRequest) {
       model_name: cost_type === 'model' ? (model_name ?? null) : null,
       frequency: frequency ?? 'monthly',
       notes: notes ?? '',
+      cost_date: cost_date ?? new Date().toISOString().slice(0, 10),
       active: true,
       updated_at: new Date().toISOString(),
     })

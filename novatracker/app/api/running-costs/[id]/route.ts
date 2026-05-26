@@ -9,7 +9,7 @@ export async function PUT(
   const { id } = await params
   const sb = getSupabase()
   const body = await request.json()
-  const { name, amount, cost_type, model_name, frequency, notes, active } = body
+  const { name, amount, cost_type, model_name, frequency, notes, active, cost_date } = body
 
   const { data, error } = await sb
     .from('running_costs')
@@ -21,6 +21,7 @@ export async function PUT(
       ...(frequency !== undefined && { frequency }),
       ...(notes !== undefined && { notes }),
       ...(active !== undefined && { active }),
+      ...(cost_date !== undefined && { cost_date }),
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)
