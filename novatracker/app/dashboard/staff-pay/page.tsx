@@ -698,9 +698,9 @@ function PaySummary({
                           <td style={{ padding: '12px 16px' }}>
                             {r.team && (
                               <span style={{
-                                background: r.team === 'Chatting' ? BLUE + '22' : PURPLE + '22',
-                                color: r.team === 'Chatting' ? BLUE : PURPLE,
-                                border: `1px solid ${r.team === 'Chatting' ? BLUE : PURPLE}44`,
+                                background: r.team === 'Chatting' ? BLUE + '22' : r.team === 'Marketing' ? ORANGE + '22' : GREEN + '22',
+                                color: r.team === 'Chatting' ? BLUE : r.team === 'Marketing' ? ORANGE : GREEN,
+                                border: `1px solid ${r.team === 'Chatting' ? BLUE : r.team === 'Marketing' ? ORANGE : GREEN}44`,
                                 borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap',
                               }}>{r.team}</span>
                             )}
@@ -888,9 +888,9 @@ function StaffMembersTab({ records }: { records: WeeklyPay[] }) {
                   {s.team && (
                     <span style={{
                       display: 'inline-block', marginTop: 3,
-                      background: s.team === 'Chatting' ? BLUE + '22' : PURPLE + '22',
-                      color: s.team === 'Chatting' ? BLUE : PURPLE,
-                      border: `1px solid ${s.team === 'Chatting' ? BLUE : PURPLE}44`,
+                      background: s.team === 'Chatting' ? BLUE + '22' : s.team === 'Marketing' ? ORANGE + '22' : GREEN + '22',
+                      color: s.team === 'Chatting' ? BLUE : s.team === 'Marketing' ? ORANGE : GREEN,
+                      border: `1px solid ${s.team === 'Chatting' ? BLUE : s.team === 'Marketing' ? ORANGE : GREEN}44`,
                       borderRadius: 5, padding: '1px 7px', fontSize: 10, fontWeight: 600,
                     }}>{s.team}</span>
                   )}
