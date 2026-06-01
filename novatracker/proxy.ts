@@ -4,7 +4,12 @@ import { verifyToken, COOKIE_NAME } from '@/lib/auth'
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
 
-  if (pathname.startsWith('/login') || pathname.startsWith('/api/auth/login')) {
+  if (
+    pathname.startsWith('/login') ||
+    pathname.startsWith('/api/auth/login') ||
+    pathname.startsWith('/staff-portal') ||
+    pathname.startsWith('/api/staff-portal')
+  ) {
     return NextResponse.next()
   }
 
