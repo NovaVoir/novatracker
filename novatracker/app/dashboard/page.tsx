@@ -13,7 +13,7 @@ ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, ArcEleme
 const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin'] as const
 type ModelName = typeof MODELS[number]
 type Period = 'day' | 'week' | 'month'
-type HeroView = 'yesterday' | 'day' | 'week' | 'month' | 'predict'
+type HeroView = 'yesterday' | 'day' | 'week' | 'month' | 'last_month' | 'predict'
 
 const MODEL_COLOURS: Record<string, string> = {
   Sabrina: '#FF6B00',
@@ -38,10 +38,12 @@ function ggRevForRange(deals: GGDeal[], from: string, to: string) {
 }
 
 // Compute date ranges once — reused below
-function todayStr()     { return new Date().toISOString().slice(0, 10) }
-function yesterdayStr() { const d = new Date(); d.setDate(d.getDate()-1); return d.toISOString().slice(0, 10) }
-function weekStartStr() { const d = new Date(); d.setDate(d.getDate() - (d.getDay() === 0 ? 6 : d.getDay()-1)); return d.toISOString().slice(0, 10) }
-function monthStartStr(){ const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-01` }
+function todayStr()          { return new Date().toISOString().slice(0, 10) }
+function yesterdayStr()      { const d = new Date(); d.setDate(d.getDate()-1); return d.toISOString().slice(0, 10) }
+function weekStartStr()      { const d = new Date(); d.setDate(d.getDate() - (d.getDay() === 0 ? 6 : d.getDay()-1)); return d.toISOString().slice(0, 10) }
+function monthStartStr()     { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-01` }
+function lastMonthStartStr() { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth()-1); return d.toISOString().slice(0,10) }
+function lastMonthEndStr()   { const d = new Date(); d.setDate(0); return d.toISOString().slice(0,10) }  // day 0 = last day of prev month
 
 interface RevenueRow {
   date: string
@@ -77,6 +79,7 @@ export default function RevenueDashboard() {
   const [todayData, setTodayData] = useState<RevenueRow[]>([])
   const [weekData, setWeekData] = useState<RevenueRow[]>([])
   const [monthData, setMonthData] = useState<RevenueRow[]>([])
+  const [lastMonthData, setLastMonthData] = useState<RevenueRow[]>([])
   const [heroView, setHeroView] = useState<HeroView>('day')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -90,12 +93,13 @@ export default function RevenueDashboard() {
     setError(null)
     const base = `model=${model}&platforms=${platforms.join(',')}`
     const params = new URLSearchParams({ period, model, platforms: platforms.join(',') })
-    const [res, yesterdayRes, dayRes, weekRes, monthRes] = await Promise.all([
+    const [res, yesterdayRes, dayRes, weekRes, monthRes, lastMonthRes] = await Promise.all([
       fetch(`/api/revenue?${params}`),
       fetch(`/api/revenue?period=yesterday&${base}`),
       fetch(`/api/revenue?period=day&${base}`),
       fetch(`/api/revenue?period=week&${base}`),
       fetch(`/api/revenue?period=month&${base}`),
+      fetch(`/api/revenue?period=last_month&${base}`),
     ])
     if (!res.ok) { setError('Failed to load data.'); setLoading(false); return }
     const json = await res.json() as ApiResponse
@@ -104,6 +108,7 @@ export default function RevenueDashboard() {
     if (dayRes.ok) setTodayData((await dayRes.json() as ApiResponse).rows)
     if (weekRes.ok) setWeekData((await weekRes.json() as ApiResponse).rows)
     if (monthRes.ok) setMonthData((await monthRes.json() as ApiResponse).rows)
+    if (lastMonthRes.ok) setLastMonthData((await lastMonthRes.json() as ApiResponse).rows)
     setLoading(false)
   }, [period, model, platforms])
 
@@ -117,14 +122,19 @@ export default function RevenueDashboard() {
       .catch(() => {})
   }, [])
 
-  const heroRows = heroView === 'yesterday' ? yesterdayData : heroView === 'day' ? todayData : heroView === 'week' ? weekData : monthData
+  const heroRows = heroView === 'yesterday' ? yesterdayData
+    : heroView === 'day'        ? todayData
+    : heroView === 'week'       ? weekData
+    : heroView === 'last_month' ? lastMonthData
+    : monthData
 
   // GG raw revenue for the currently selected hero time window
   const ggHeroRaw = showGG ? (
-    heroView === 'yesterday' ? ggRevForRange(ggDeals, yesterdayStr(), yesterdayStr()) :
-    heroView === 'day'       ? ggRevForRange(ggDeals, todayStr(),     todayStr())     :
-    heroView === 'week'      ? ggRevForRange(ggDeals, weekStartStr(),  todayStr())    :
-                               ggRevForRange(ggDeals, monthStartStr(), todayStr())
+    heroView === 'yesterday'  ? ggRevForRange(ggDeals, yesterdayStr(),    yesterdayStr())  :
+    heroView === 'day'        ? ggRevForRange(ggDeals, todayStr(),         todayStr())      :
+    heroView === 'week'       ? ggRevForRange(ggDeals, weekStartStr(),     todayStr())      :
+    heroView === 'last_month' ? ggRevForRange(ggDeals, lastMonthStartStr(), lastMonthEndStr()) :
+                                ggRevForRange(ggDeals, monthStartStr(),    todayStr())
   ) : 0
 
   const heroEarnings = (heroRows.reduce((s, r) => s + r.total_earnings_gross, 0) + ggHeroRaw) * apply
@@ -289,8 +299,8 @@ export default function RevenueDashboard() {
         borderRadius: 16, padding: '28px 32px', marginBottom: 28, transition: 'all 0.2s',
       }}>
         {/* Period switcher */}
-        <div style={{ display: 'flex', gap: 4, marginBottom: 20 }}>
-          {([['yesterday', 'Yesterday'], ['day', 'Today'], ['week', 'This Week'], ['month', 'This Month']] as const).map(([key, label]) => (
+        <div style={{ display: 'flex', gap: 4, marginBottom: 20, flexWrap: 'wrap' }}>
+          {([['yesterday', 'Yesterday'], ['day', 'Today'], ['week', 'This Week'], ['last_month', 'Last Month'], ['month', 'This Month']] as const).map(([key, label]) => (
             <button key={key} onClick={() => setHeroView(key)} style={{
               padding: '5px 14px', borderRadius: 999, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
               background: heroView === key ? '#FF6B00' : 'rgba(255,107,0,0.08)',
@@ -310,7 +320,7 @@ export default function RevenueDashboard() {
           <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 20 }}>
             <div>
               <p style={{ color: '#666', fontSize: 12, textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 8px' }}>
-                Total earnings — {heroView === 'yesterday' ? 'yesterday' : heroView === 'day' ? 'today' : heroView === 'week' ? 'this week' : 'this month'}
+                Total earnings — {heroView === 'yesterday' ? 'yesterday' : heroView === 'day' ? 'today' : heroView === 'week' ? 'this week' : heroView === 'last_month' ? 'last month' : 'this month'}
               </p>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
                 <span style={{ color: '#FF6B00', fontSize: 56, fontWeight: 800, fontFamily: 'monospace', lineHeight: 1, letterSpacing: -2 }}>

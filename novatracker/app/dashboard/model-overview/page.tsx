@@ -10,8 +10,11 @@ interface CostRow {
   amount: number
   cost_type: 'general' | 'model'
   model_name: string | null
+  account_platform: 'both' | 'onlyfans' | 'fansly' | null
   frequency: 'monthly' | 'annual' | 'weekly'
   active: boolean
+  cost_date: string | null
+  created_at: string
 }
 
 function toMonthly(amount: number, frequency: CostRow['frequency']): number {
@@ -21,11 +24,22 @@ function toMonthly(amount: number, frequency: CostRow['frequency']): number {
   return amount
 }
 
+// ── GG Selling ────────────────────────────────────────────────────────────────
+interface GGDeal {
+  id: number
+  model: string
+  package_price: number
+  start_date: string | null
+  created_at: string
+  status: 'active' | 'completed'
+}
+
 // ── Colours ───────────────────────────────────────────────────────────────────
 const GREEN  = '#22C55E'
 const ORANGE = '#F97316'
 const RED    = '#EF4444'
 const BLUE   = '#3B82F6'
+const GOLD   = '#EAB308'
 const BG     = '#0a0a0a'
 const CARD   = '#111'
 const BORDER = '#1e1e1e'
@@ -47,7 +61,8 @@ const MODEL_DEALS: Record<string, Deal> = {
   Luna:    { type: 'salary', amount: 1000 },
 }
 
-const PLATFORM_ORDER = ['onlyfans_main', 'onlyfans_2nd', 'fansly'] as const
+const PLATFORM_ORDER    = ['onlyfans_main', 'onlyfans_2nd', 'fansly'] as const
+const SHARING_PLATFORMS = ['onlyfans_main', 'fansly'] as const
 type Platform = typeof PLATFORM_ORDER[number]
 
 const PLATFORM_LABEL: Record<Platform, string> = {
@@ -139,7 +154,7 @@ function Toggle({ options, value, onChange }: {
 
 // ── Model card ────────────────────────────────────────────────────────────────
 function ModelCard({
-  model, deal, platforms, useGross, showPredicted, dayOfMonth, daysInMonth, runningCost, photoUrl,
+  model, deal, platforms, useGross, showPredicted, dayOfMonth, daysInMonth, runningCost, ggGrossRevenue, accountCosts, photoUrl,
 }: {
   model: string
   deal: Deal
@@ -149,6 +164,8 @@ function ModelCard({
   dayOfMonth: number
   daysInMonth: number
   runningCost: number
+  ggGrossRevenue: number
+  accountCosts: Record<string, { overhead: number; modelCost: number }>
   photoUrl?: string | null
 }) {
   const [expanded, setExpanded] = useState(true)
@@ -169,15 +186,20 @@ function ModelCard({
     return { p, revenue, agencyRev, modelRev, agencyPct }
   })
 
-  // Model totals
-  const totalRevenue   = perPlatform.reduce((s, x) => s + x.revenue, 0)
-  const totalAgencyRev = perPlatform.reduce((s, x) => s + x.agencyRev, 0)
-  const salary         = deal.type === 'salary' ? deal.amount : 0
-  const mtdProfit      = (deal.type === 'salary' ? totalAgencyRev - salary : totalAgencyRev) - runningCost
-  const predProfit     = (deal.type === 'salary' ? project(totalAgencyRev) - salary : project(totalAgencyRev)) - runningCost
+  // Model totals — platform portions (used for projection)
+  const platformRevenue   = perPlatform.reduce((s, x) => s + x.revenue, 0)
+  const platformAgencyRev = perPlatform.reduce((s, x) => s + x.agencyRev, 0)
+  // GG Selling is 100% agency, not projected (already-closed deals with known values)
+  // Apply NET factor (same treatment as platform revenue — platform takes 20%)
+  const ggRevenue     = useGross ? ggGrossRevenue : ggGrossRevenue * NET
+  const salary        = deal.type === 'salary' ? deal.amount : 0
+  const mtdProfit     = (deal.type === 'salary' ? platformAgencyRev + ggRevenue - salary : platformAgencyRev + ggRevenue) - runningCost
+  const predProfit    = (deal.type === 'salary' ? project(platformAgencyRev) + ggRevenue - salary : project(platformAgencyRev) + ggRevenue) - runningCost
   const displayProfit  = showPredicted ? predProfit : mtdProfit
-  const displayAgency  = showPredicted ? project(totalAgencyRev) : totalAgencyRev
-  const displayRevenue = showPredicted ? project(totalRevenue) : totalRevenue
+  const displayAgency  = (showPredicted ? project(platformAgencyRev) : platformAgencyRev) + ggRevenue
+  const displayRevenue = (showPredicted ? project(platformRevenue)   : platformRevenue)   + ggRevenue
+  // Platform-only agency for the footer breakdown
+  const platformAgencyDisplay = showPredicted ? project(platformAgencyRev) : platformAgencyRev
 
   const profitColor = displayProfit >= 0 ? GREEN : RED
 
@@ -265,134 +287,153 @@ function ModelCard({
       </div>
 
       {/* ── Per-platform breakdown ── */}
-      {expanded && (
-        <div>
-          {/* Column headers */}
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: '180px 1fr 1fr 1fr 1fr',
-            padding: '8px 24px',
-            borderBottom: `1px solid ${BORDER}`,
-            background: '#0a0a0a',
-          }}>
-            {['Account', 'Gross Revenue', 'Net Revenue', 'Agency Share', deal.type === 'salary' ? 'Model Revenue' : 'Model Share'].map((h, i) => (
-              <p key={h} style={{
-                margin: 0, color: '#444', fontSize: 10, fontWeight: 700,
-                textTransform: 'uppercase', letterSpacing: 0.7,
-                textAlign: i === 0 ? 'left' : 'right',
-              }}>{h}</p>
-            ))}
-          </div>
+      {expanded && (() => {
+        const COLS = '180px 1fr 1fr 1fr 1fr 1fr 1fr 1fr'
+        const HEADERS = ['Account', 'Gross Revenue', 'Net Revenue', 'Agency Share', 'Overheads', 'Model Costs', 'Combined Costs', 'Profit']
+        const HEADER_COLORS = ['#444','#444','#444', ORANGE, RED, '#6366F1', '#888', GREEN]
 
-          {/* Platform rows */}
-          {perPlatform.map(({ p, revenue, agencyRev, modelRev, agencyPct }, i) => {
-            const gross       = platforms[p]?.gross ?? 0
-            const net         = gross * NET
-            const dRevenue    = showPredicted ? project(revenue) : revenue
-            const dAgencyRev  = showPredicted ? project(agencyRev) : agencyRev
-            const dModelRev   = showPredicted ? project(modelRev)  : modelRev
-            const isLast      = i === perPlatform.length - 1
-            const pColor      = PLATFORM_COLOR[p]
+        // Aggregate totals for bottom P&L row
+        const totGross    = activePlatforms.reduce((s, p) => { const g = platforms[p]?.gross ?? 0; return s + (showPredicted ? project(g) : g) }, 0)
+        const totNet      = totGross * NET
+        const totAgency   = perPlatform.reduce((s, { agencyRev }) => s + (showPredicted ? project(agencyRev) : agencyRev), 0) + ggRevenue
+        const totOverhead = activePlatforms.reduce((s, p) => s + (accountCosts[p]?.overhead ?? 0), 0)
+        const totMCost    = activePlatforms.reduce((s, p) => s + (accountCosts[p]?.modelCost ?? 0), 0)
+        const totCombined = totOverhead + totMCost
+        // Net profit = total agency − all costs − salary
+        const totProfit   = totAgency - totCombined - salary
+        const totProfColor = totProfit >= 0 ? GREEN : RED
 
-            return (
-              <div key={p} style={{
-                display: 'grid',
-                gridTemplateColumns: '180px 1fr 1fr 1fr 1fr',
-                padding: '14px 24px',
-                borderBottom: isLast ? 'none' : `1px solid ${BORDER}`,
-                borderLeft: `3px solid ${PLATFORM_BORDER_COLOR[p]}`,
-                background: PLATFORM_ROW_BG[p],
-                alignItems: 'center',
-              }}>
-                {/* Account name */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  {/* Platform icon pill */}
-                  <div style={{
-                    display: 'inline-flex', alignItems: 'center', gap: 6,
-                    background: pColor + '18', border: `1px solid ${pColor}40`,
-                    borderRadius: 8, padding: '4px 10px',
-                  }}>
-                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: pColor, display: 'inline-block', flexShrink: 0 }} />
-                    <span style={{ color: pColor, fontSize: 12, fontWeight: 700, letterSpacing: 0.2 }}>{PLATFORM_LABEL[p]}</span>
+        return (
+          <div>
+            {/* Column headers */}
+            <div style={{ display: 'grid', gridTemplateColumns: COLS, padding: '8px 24px', borderBottom: `1px solid ${BORDER}`, background: '#0a0a0a' }}>
+              {HEADERS.map((h, i) => (
+                <p key={h} style={{ margin: 0, color: HEADER_COLORS[i], fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, textAlign: i === 0 ? 'left' : 'right' }}>{h}</p>
+              ))}
+            </div>
+
+            {/* Platform rows */}
+            {perPlatform.map(({ p, agencyRev, agencyPct }, i) => {
+              const gross        = platforms[p]?.gross ?? 0
+              const net          = gross * NET
+              const dAgencyRev   = showPredicted ? project(agencyRev) : agencyRev
+              const isLast       = i === perPlatform.length - 1 && ggRevenue === 0
+              const pColor       = PLATFORM_COLOR[p]
+              const { overhead, modelCost } = accountCosts[p] ?? { overhead: 0, modelCost: 0 }
+              const combined     = overhead + modelCost
+              const acctProfit   = dAgencyRev - combined
+              const profColor    = acctProfit >= 0 ? GREEN : RED
+              const isSharing    = (SHARING_PLATFORMS as readonly string[]).includes(p)
+
+              return (
+                <div key={p} style={{ display: 'grid', gridTemplateColumns: COLS, padding: '14px 24px', borderBottom: isLast ? 'none' : `1px solid ${BORDER}`, borderLeft: `3px solid ${PLATFORM_BORDER_COLOR[p]}`, background: PLATFORM_ROW_BG[p], alignItems: 'center' }}>
+
+                  {/* Account */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: pColor + '18', border: `1px solid ${pColor}40`, borderRadius: 8, padding: '4px 10px' }}>
+                      <span style={{ width: 8, height: 8, borderRadius: '50%', background: pColor, display: 'inline-block', flexShrink: 0 }} />
+                      <span style={{ color: pColor, fontSize: 12, fontWeight: 700 }}>{PLATFORM_LABEL[p]}</span>
+                    </div>
+                    <p style={{ margin: 0, color: '#555', fontSize: 10 }}>{platformDealLabel(deal, p)} agency</p>
                   </div>
-                  <p style={{ margin: 0, color: '#555', fontSize: 10 }}>{platformDealLabel(deal, p)} agency</p>
+
+                  {/* Gross */}
+                  <p style={{ margin: 0, color: '#fff', fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(showPredicted ? project(gross) : gross)}</p>
+
+                  {/* Net */}
+                  <p style={{ margin: 0, color: '#aaa', fontSize: 13, fontWeight: 600, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(showPredicted ? project(net) : net)}</p>
+
+                  {/* Agency share */}
+                  <div style={{ textAlign: 'right' }}>
+                    <p style={{ margin: 0, color: ORANGE, fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>{fmtDec(dAgencyRev)}</p>
+                    <p style={{ margin: '2px 0 0', color: '#555', fontSize: 10 }}>{Math.round(agencyPct * 100)}% of {useGross ? 'gross' : 'net'}</p>
+                  </div>
+
+                  {/* Overheads */}
+                  <div style={{ textAlign: 'right' }}>
+                    {isSharing ? (
+                      <>
+                        <p style={{ margin: 0, color: RED, fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>−{fmt(overhead)}</p>
+                        <p style={{ margin: '2px 0 0', color: '#555', fontSize: 10 }}>running + staff ÷ 16</p>
+                      </>
+                    ) : (
+                      <p style={{ margin: 0, color: '#444', fontSize: 12, fontStyle: 'italic' }}>—</p>
+                    )}
+                  </div>
+
+                  {/* Model Costs */}
+                  <div style={{ textAlign: 'right' }}>
+                    {modelCost > 0 ? (
+                      <>
+                        <p style={{ margin: 0, color: '#818CF8', fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>−{fmt(modelCost)}</p>
+                        <p style={{ margin: '2px 0 0', color: '#555', fontSize: 10 }}>model-specific</p>
+                      </>
+                    ) : (
+                      <p style={{ margin: 0, color: '#333', fontSize: 12, fontStyle: 'italic' }}>—</p>
+                    )}
+                  </div>
+
+                  {/* Combined Costs */}
+                  <div style={{ textAlign: 'right' }}>
+                    <p style={{ margin: 0, color: '#888', fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>−{fmt(combined)}</p>
+                    {deal.type === 'salary' && (
+                      <p style={{ margin: '2px 0 0', color: '#555', fontSize: 10 }}>excl. salary</p>
+                    )}
+                  </div>
+
+                  {/* Account Profit */}
+                  <div style={{ textAlign: 'right', background: profColor + '10', border: `1px solid ${profColor}25`, borderRadius: 8, padding: '6px 10px' }}>
+                    <p style={{ margin: 0, color: profColor, fontSize: 13, fontWeight: 800, fontFamily: 'monospace' }}>
+                      {acctProfit >= 0 ? '+' : ''}{fmt(acctProfit)}
+                    </p>
+                  </div>
                 </div>
+              )
+            })}
 
-                {/* Gross */}
-                <p style={{ margin: 0, color: '#fff', fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>
-                  {fmtDec(showPredicted ? project(gross) : gross)}
-                </p>
-
-                {/* Net */}
-                <p style={{ margin: 0, color: '#aaa', fontSize: 13, fontWeight: 600, fontFamily: 'monospace', textAlign: 'right' }}>
-                  {fmtDec(showPredicted ? project(net) : net)}
-                </p>
-
-                {/* Agency share */}
-                <div style={{ textAlign: 'right' }}>
-                  <p style={{ margin: 0, color: ORANGE, fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>
-                    {fmtDec(dAgencyRev)}
-                  </p>
-                  <p style={{ margin: '2px 0 0', color: '#555', fontSize: 10 }}>
-                    {Math.round(agencyPct * 100)}% of {useGross ? 'gross' : 'net'}
-                  </p>
+            {/* GG Selling row */}
+            {ggRevenue > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: COLS, padding: '12px 24px', borderTop: `1px solid ${BORDER}`, background: GOLD + '08', borderLeft: `3px solid ${GOLD}55`, alignItems: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: GOLD + '18', border: `1px solid ${GOLD}40`, borderRadius: 8, padding: '4px 10px' }}>
+                    <span style={{ fontSize: 13 }}>⭐</span>
+                    <span style={{ color: GOLD, fontSize: 12, fontWeight: 700 }}>GG Selling</span>
+                  </div>
+                  <p style={{ margin: 0, color: '#555', fontSize: 10 }}>100% agency</p>
                 </div>
-
-                {/* Model share / revenue */}
-                <div style={{ textAlign: 'right' }}>
-                  {deal.type === 'split' ? (
-                    <>
-                      <p style={{ margin: 0, color: '#888', fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>
-                        {fmtDec(dModelRev)}
-                      </p>
-                      <p style={{ margin: '2px 0 0', color: '#555', fontSize: 10 }}>
-                        {Math.round((1 - agencyPct) * 100)}% to model
-                      </p>
-                    </>
-                  ) : (
-                    <p style={{ margin: 0, color: '#444', fontSize: 12, fontStyle: 'italic' }}>salary model</p>
-                  )}
-                </div>
-              </div>
-            )
-          })}
-
-          {/* Profit summary row */}
-          <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 24,
-            padding: '12px 24px', background: '#0d0d0d', borderTop: `1px solid ${BORDER}`,
-            flexWrap: 'wrap',
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ color: '#555', fontSize: 12 }}>Agency revenue</span>
-              <span style={{ color: ORANGE, fontWeight: 700, fontFamily: 'monospace', fontSize: 13 }}>{fmt(displayAgency)}</span>
-            </div>
-            {deal.type === 'salary' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ color: '#555', fontSize: 12 }}>Salary</span>
-                <span style={{ color: RED, fontWeight: 700, fontFamily: 'monospace', fontSize: 13 }}>−{fmt(salary)}</span>
+                <p style={{ margin: 0, color: GOLD, fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(ggGrossRevenue)}</p>
+                <p style={{ margin: 0, color: GOLD, fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(ggRevenue)}</p>
+                <p style={{ margin: 0, color: GOLD, fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(ggRevenue)}</p>
+                <p style={{ margin: 0, color: '#444', fontSize: 12, fontStyle: 'italic', textAlign: 'right' }}>—</p>
+                <p style={{ margin: 0, color: '#444', fontSize: 12, fontStyle: 'italic', textAlign: 'right' }}>—</p>
+                <p style={{ margin: 0, color: '#888', fontSize: 13, fontFamily: 'monospace', textAlign: 'right' }}>—</p>
+                <p style={{ margin: 0, color: GOLD, fontSize: 13, fontWeight: 800, fontFamily: 'monospace', textAlign: 'right' }}>+{fmt(ggRevenue)}</p>
               </div>
             )}
-            {runningCost > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ color: '#555', fontSize: 12 }}>Running costs</span>
-                <span style={{ color: RED, fontWeight: 700, fontFamily: 'monospace', fontSize: 13 }}>−{fmt(runningCost)}</span>
+
+            {/* ── Model Total P&L row ── */}
+            <div style={{ display: 'grid', gridTemplateColumns: COLS, padding: '14px 24px', background: '#0d0d0d', borderTop: `2px solid ${totProfColor}22`, alignItems: 'center' }}>
+              <div>
+                <p style={{ margin: 0, color: '#666', fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7 }}>Model Total</p>
+                {deal.type === 'salary' && (
+                  <p style={{ margin: '2px 0 0', color: RED, fontSize: 10 }}>incl. −{fmt(salary)} salary</p>
+                )}
               </div>
-            )}
-            <div style={{ width: 1, height: 24, background: BORDER }} />
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ color: '#888', fontSize: 12, fontWeight: 700 }}>Net profit</span>
-              <span style={{
-                color: displayProfit >= 0 ? GREEN : RED,
-                fontWeight: 800, fontFamily: 'monospace', fontSize: 15,
-                background: displayProfit >= 0 ? `${GREEN}12` : `${RED}12`,
-                border: `1px solid ${displayProfit >= 0 ? GREEN : RED}33`,
-                borderRadius: 6, padding: '3px 10px',
-              }}>{fmt(displayProfit)}</span>
+              <p style={{ margin: 0, color: '#fff', fontSize: 13, fontWeight: 800, fontFamily: 'monospace', textAlign: 'right' }}>{fmt(totGross)}</p>
+              <p style={{ margin: 0, color: '#aaa', fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmt(totNet)}</p>
+              <p style={{ margin: 0, color: ORANGE, fontSize: 13, fontWeight: 800, fontFamily: 'monospace', textAlign: 'right' }}>{fmt(totAgency)}</p>
+              <p style={{ margin: 0, color: RED, fontSize: 13, fontWeight: 800, fontFamily: 'monospace', textAlign: 'right' }}>−{fmt(totOverhead)}</p>
+              <p style={{ margin: 0, color: '#818CF8', fontSize: 13, fontWeight: 800, fontFamily: 'monospace', textAlign: 'right' }}>{totMCost > 0 ? `−${fmt(totMCost)}` : '—'}</p>
+              <p style={{ margin: 0, color: '#888', fontSize: 13, fontWeight: 800, fontFamily: 'monospace', textAlign: 'right' }}>−{fmt(totCombined + salary)}</p>
+              <div style={{ textAlign: 'right', background: totProfColor + '15', border: `1px solid ${totProfColor}35`, borderRadius: 8, padding: '6px 10px' }}>
+                <p style={{ margin: 0, color: totProfColor, fontSize: 15, fontWeight: 900, fontFamily: 'monospace' }}>
+                  {totProfit >= 0 ? '+' : ''}{fmt(totProfit)}
+                </p>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )
+      })()}
     </div>
   )
 }
@@ -401,13 +442,17 @@ function ModelCard({
 export default function ModelOverviewPage() {
   const refreshKey     = useRefreshKey()
   const [data, setData]               = useState<Record<string, Record<string, { gross: number }>>>({})
+  const [lastMonthData, setLastMonthData] = useState<Record<string, Record<string, { gross: number }>>>({})
   const [costs, setCosts]             = useState<CostRow[]>([])
   const [photos, setPhotos]           = useState<Record<string, string | null>>({}) // model name → photo_url
+  const [staffPay, setStaffPay]       = useState<{ month_key: string | null; total_pay: number }[]>([])
+  const [ggDeals, setGgDeals]         = useState<GGDeal[]>([])
   const [dayOfMonth, setDayOfMonth]   = useState(1)
   const [daysInMonth, setDaysInMonth] = useState(30)
+  const [lastMonthDays, setLastMonthDays] = useState(30)
   const [loading, setLoading]         = useState(true)
   const [useGross, setUseGross]       = useState(false)
-  const [showPredicted, setShowPredicted] = useState(false) // false = Actual MTD
+  const [viewMode, setViewMode]       = useState<'actual' | 'predicted' | 'last_month'>('actual')
 
   useEffect(() => {
     fetch('/api/auth/me')
@@ -420,15 +465,22 @@ export default function ModelOverviewPage() {
   }, [])
 
   const loadData = useCallback(async () => {
-    const [revJson, costsJson, modelsJson] = await Promise.all([
+    const [revJson, lastMonthRevJson, costsJson, modelsJson, staffJson, ggJson] = await Promise.all([
       fetch('/api/model-revenue').then(r => r.json()),
+      fetch('/api/model-revenue?period=last_month').then(r => r.json()),
       fetch('/api/running-costs').then(r => r.json()),
       fetch('/api/models').then(r => r.json()),
+      fetch('/api/staff-pay').then(r => r.json()),
+      fetch('/api/gg-selling').then(r => r.json()),
     ])
     setData(revJson.data ?? {})
     setDayOfMonth(revJson.dayOfMonth ?? 1)
     setDaysInMonth(revJson.daysInMonth ?? 30)
+    setLastMonthData(lastMonthRevJson.data ?? {})
+    setLastMonthDays(lastMonthRevJson.daysInMonth ?? 30)
     setCosts(Array.isArray(costsJson) ? costsJson : [])
+    setStaffPay(Array.isArray(staffJson) ? staffJson : [])
+    setGgDeals(Array.isArray(ggJson.deals) ? ggJson.deals : [])
     // Build name → photo_url map
     const photoMap: Record<string, string | null> = {}
     for (const m of (modelsJson.models ?? [])) {
@@ -440,25 +492,68 @@ export default function ModelOverviewPage() {
 
   useEffect(() => { loadData() }, [loadData, refreshKey])
 
+  // ── Derived display values based on viewMode ─────────────────────────────────
+  const showPredicted   = viewMode === 'predicted'
+  const isLastMonth     = viewMode === 'last_month'
+  const activeData      = isLastMonth ? lastMonthData : data
+  const activeDayOfMonth  = isLastMonth ? lastMonthDays : dayOfMonth
+  const activeDaysInMonth = isLastMonth ? lastMonthDays : daysInMonth
+
+  // Last month date range strings for GG deal filtering
+  const now2 = new Date()
+  const lmStart = new Date(now2.getFullYear(), now2.getMonth() - 1, 1)
+  const lmEnd   = new Date(now2.getFullYear(), now2.getMonth(), 0)
+  const lmStartStr = `${lmStart.getFullYear()}-${String(lmStart.getMonth()+1).padStart(2,'0')}-01`
+  const lmEndStr   = `${lmEnd.getFullYear()}-${String(lmEnd.getMonth()+1).padStart(2,'0')}-${String(lmEnd.getDate()).padStart(2,'0')}`
+  const activeGGDeals = isLastMonth
+    ? ggDeals.filter(d => {
+        const dt = (d.start_date ?? d.created_at.slice(0, 10))
+        return dt >= lmStartStr && dt <= lmEndStr
+      })
+    : ggDeals
+
+  // Staff & cost month key
+  const activeCostMonth = isLastMonth ? lmStart : now2
+  const activeStaffKey  = `${activeCostMonth.getFullYear()}-${String(activeCostMonth.getMonth()+1).padStart(2,'0')}`
+
   function project(v: number) {
-    return dayOfMonth > 0 ? (v / dayOfMonth) * daysInMonth : 0
+    return activeDayOfMonth > 0 ? (v / activeDayOfMonth) * activeDaysInMonth : 0
   }
 
   const models = Object.keys(MODEL_DEALS)
 
   // ── Running cost calculations ──────────────────────────────────────────────
-  const SHARING_PLATFORMS = ['onlyfans_main', 'fansly'] as const
 
-  const activeCosts    = costs.filter(c => c.active)
+  // Filter costs to the month matching the current view (current month or last month)
+  const now = new Date()
+  const activeCosts = costs.filter(c => {
+    if (!c.active) return false
+    const d = c.cost_date ? new Date(c.cost_date + 'T00:00:00') : new Date(c.created_at)
+    return d.getFullYear() === activeCostMonth.getFullYear() && d.getMonth() === activeCostMonth.getMonth()
+  })
   const generalMonthly = activeCosts.filter(c => c.cost_type === 'general').reduce((s, c) => s + toMonthly(c.amount, c.frequency), 0)
 
-  // Count total OF Main + Fansly account slots across all models from live revenue data
+  // Count total OF Main + Fansly account slots across all models from active revenue data
   const totalSharingAccounts = models.reduce((sum, model) => {
-    const platforms = data[model] ?? {}
+    const platforms = activeData[model] ?? {}
     return sum + SHARING_PLATFORMS.filter(p => p in platforms).length
   }, 0)
 
   const generalPerAccount = totalSharingAccounts > 0 ? generalMonthly / totalSharingAccounts : 0
+
+  // Staff costs for the active month (current or last)
+  const totalStaffMonthly = staffPay
+    .filter(r => r.month_key === activeStaffKey)
+    .reduce((s, r) => s + (r.total_pay ?? 0), 0)
+  const staffPerAccount   = totalSharingAccounts > 0 ? totalStaffMonthly / totalSharingAccounts : 0
+
+  // GG Selling — filtered to active period
+  const ggGrossByModel: Record<string, number> = {}
+  for (const deal of activeGGDeals) {
+    ggGrossByModel[deal.model] = (ggGrossByModel[deal.model] ?? 0) + Number(deal.package_price)
+  }
+  const totalGGGross   = Object.values(ggGrossByModel).reduce((s, v) => s + v, 0)
+  const totalGGRevenue = useGross ? totalGGGross : totalGGGross * NET
 
   function modelSpecificCost(model: string): number {
     return activeCosts
@@ -466,32 +561,64 @@ export default function ModelOverviewPage() {
       .reduce((s, c) => s + toMonthly(c.amount, c.frequency), 0)
   }
 
+  // Total overhead per model = (general running costs + staff costs) per account × number of accounts + model-specific costs
   function runningCostForModel(model: string): number {
-    const platforms = data[model] ?? {}
+    const platforms = activeData[model] ?? {}
     const numSharingAccounts = SHARING_PLATFORMS.filter(p => p in platforms).length
-    return (generalPerAccount * numSharingAccounts) + modelSpecificCost(model)
+    return ((generalPerAccount + staffPerAccount) * numSharingAccounts) + modelSpecificCost(model)
+  }
+
+  // Per-account cost breakdown — returns { overhead, modelCost } per platform.
+  //   overhead  = (all running costs + all staff costs) ÷ total sharing accounts (÷ 16)
+  //             = 0 for non-sharing accounts (OF 2nd)
+  //   modelCost = model-specific costs tagged to this platform (or split evenly if 'both')
+  function accountCostMap(model: string): Record<string, { overhead: number; modelCost: number }> {
+    const platforms  = activeData[model] ?? {}
+    const numSharing = SHARING_PLATFORMS.filter(p => p in platforms).length
+    const modelCosts = activeCosts.filter(c => c.cost_type === 'model' && c.model_name === model)
+    const result: Record<string, { overhead: number; modelCost: number }> = {}
+    for (const p of PLATFORM_ORDER) {
+      if (!(p in platforms)) continue
+      const isSharing = (SHARING_PLATFORMS as readonly string[]).includes(p)
+      // Overheads: (running costs + staff costs) ÷ 16 sharing accounts
+      const overhead  = isSharing ? (generalPerAccount + staffPerAccount) : 0
+      // Model-specific costs: tagged to this platform, or split evenly if 'both' / untagged
+      const modelCost = modelCosts.reduce((s, c) => {
+        const ap = c.account_platform ?? 'both'
+        if (ap === 'both')                              return s + toMonthly(c.amount, c.frequency) / Math.max(numSharing, 1)
+        if (ap === 'onlyfans' && p === 'onlyfans_main') return s + toMonthly(c.amount, c.frequency)
+        if (ap === 'fansly'   && p === 'fansly')        return s + toMonthly(c.amount, c.frequency)
+        return s
+      }, 0)
+      result[p] = { overhead, modelCost }
+    }
+    return result
   }
 
   const totalRunningCosts = activeCosts.reduce((s, c) => s + toMonthly(c.amount, c.frequency), 0)
+  const totalOverhead     = totalRunningCosts + totalStaffMonthly
 
   // ── Grand totals ──────────────────────────────────────────────────────────
   let grandRevenue = 0, grandAgency = 0, grandProfit = 0
   for (const model of models) {
     const deal      = MODEL_DEALS[model]
-    const platforms = data[model] ?? {}
+    const platforms = activeData[model] ?? {}
     const active    = PLATFORM_ORDER.filter(p => p in platforms)
     const totalRev  = active.reduce((s, p) => s + getVal(platforms, p, useGross), 0)
     const agencyRev = active.reduce((s, p) => {
       const rev = getVal(platforms, p, useGross)
       return s + (deal.type === 'salary' ? rev : rev * agencySplit(deal, p))
     }, 0)
-    const salary   = deal.type === 'salary' ? deal.amount : 0
-    const rev      = showPredicted ? project(totalRev)  : totalRev
-    const agRev    = showPredicted ? project(agencyRev) : agencyRev
-    const profit   = agRev - salary - runningCostForModel(model)
-    grandRevenue  += rev
-    grandAgency   += agRev
-    grandProfit   += profit
+    const ggGross = ggGrossByModel[model] ?? 0
+    const ggRev   = useGross ? ggGross : ggGross * NET
+    const salary = deal.type === 'salary' ? deal.amount : 0
+    // GG is 100% agency, not projected (already-closed deals)
+    const rev    = (showPredicted ? project(totalRev)  : totalRev)  + ggRev
+    const agRev  = (showPredicted ? project(agencyRev) : agencyRev) + ggRev
+    const profit = agRev - salary - runningCostForModel(model)
+    grandRevenue += rev
+    grandAgency  += agRev
+    grandProfit  += profit
   }
 
   const profitMargin = grandRevenue > 0 ? (grandProfit / grandRevenue) * 100 : 0
@@ -510,7 +637,9 @@ export default function ModelOverviewPage() {
           <div>
             <h1 style={{ margin: '0 0 4px', fontSize: 22, fontWeight: 800, letterSpacing: -0.5 }}>Revenue & Profit Overview</h1>
             <p style={{ margin: 0, color: '#555', fontSize: 13 }}>
-              Day {dayOfMonth} of {daysInMonth} · {daysInMonth - dayOfMonth} days remaining
+              {isLastMonth
+                ? `Last month · full ${lastMonthDays} days`
+                : `Day ${dayOfMonth} of ${daysInMonth} · ${daysInMonth - dayOfMonth} days remaining`}
             </p>
           </div>
 
@@ -522,9 +651,13 @@ export default function ModelOverviewPage() {
               onChange={v => setUseGross(v === 'gross')}
             />
             <Toggle
-              options={[{ label: 'Actual', value: 'actual' }, { label: 'Predicted', value: 'predicted' }]}
-              value={showPredicted ? 'predicted' : 'actual'}
-              onChange={v => setShowPredicted(v === 'predicted')}
+              options={[
+                { label: 'Actual',     value: 'actual'     },
+                { label: 'Predicted',  value: 'predicted'  },
+                { label: 'Last Month', value: 'last_month' },
+              ]}
+              value={viewMode}
+              onChange={v => setViewMode(v as 'actual' | 'predicted' | 'last_month')}
             />
           </div>
         </div>
@@ -533,29 +666,39 @@ export default function ModelOverviewPage() {
         {!loading && (
           <div style={{ display: 'flex', gap: 12, marginBottom: 28, flexWrap: 'wrap' }}>
             <Chip
-              label={showPredicted ? 'Predicted Revenue' : 'MTD Revenue'}
+              label={showPredicted ? 'Predicted Revenue' : isLastMonth ? 'Last Month Revenue' : 'MTD Revenue'}
               value={fmt(grandRevenue)}
               color="#fff"
-              sub={showPredicted ? `Based on day ${dayOfMonth} pace` : `${dayOfMonth} days so far`}
+              sub={showPredicted ? `Based on day ${dayOfMonth} pace` : isLastMonth ? `Full ${lastMonthDays}-day month` : `${dayOfMonth} days so far`}
             />
             <Chip
-              label={showPredicted ? 'Predicted Agency' : 'MTD Agency Rev'}
+              label={showPredicted ? 'Predicted Agency' : isLastMonth ? 'Last Month Agency' : 'MTD Agency Rev'}
               value={fmt(grandAgency)}
               color={ORANGE}
             />
-            {totalRunningCosts > 0 && (
+            {totalGGRevenue > 0 && (
               <Chip
-                label="Running Costs"
-                value={fmt(totalRunningCosts)}
+                label="GG Selling"
+                value={fmt(totalGGRevenue)}
+                color={GOLD}
+                sub={`${Object.keys(ggGrossByModel).join(', ')} · ${useGross ? 'gross' : 'net ×80%'}`}
+              />
+            )}
+            {totalOverhead > 0 && (
+              <Chip
+                label="Monthly Overhead"
+                value={fmt(totalOverhead)}
                 color={RED}
-                sub="Monthly overhead"
+                sub={totalStaffMonthly > 0
+                  ? `Running ${fmt(totalRunningCosts)} + Staff ${fmt(totalStaffMonthly)}`
+                  : 'Running costs only'}
               />
             )}
             <Chip
-              label={showPredicted ? 'Predicted Profit' : 'Actual Profit'}
+              label={showPredicted ? 'Predicted Profit' : isLastMonth ? 'Last Month Profit' : 'Actual Profit'}
               value={fmt(grandProfit)}
               color={grandProfit >= 0 ? GREEN : RED}
-              sub={totalRunningCosts > 0 ? 'After salaries & running costs' : 'After all model costs'}
+              sub={totalOverhead > 0 ? 'After salaries, running costs & staff' : 'After all model costs'}
             />
             <Chip
               label="Profit Margin"
@@ -582,11 +725,12 @@ export default function ModelOverviewPage() {
               <thead>
                 <tr style={{ borderBottom: `1px solid ${BORDER}` }}>
                   {[
-                    'Model', 'Platforms', showPredicted ? 'Pred. Revenue' : 'MTD Revenue',
-                    showPredicted ? 'Pred. Agency' : 'MTD Agency',
+                    'Model', 'Platforms',
+                    showPredicted ? 'Pred. Revenue' : isLastMonth ? 'Last Mo. Revenue' : 'MTD Revenue',
+                    showPredicted ? 'Pred. Agency'  : isLastMonth ? 'Last Mo. Agency'  : 'MTD Agency',
                     'Deal',
-                    ...(totalRunningCosts > 0 ? ['Costs /mo'] : []),
-                    `Net Profit${showPredicted ? ' (Pred.)' : ' (Actual)'}`,
+                    ...(totalOverhead > 0 ? ['Overhead /mo'] : []),
+                    `Net Profit${showPredicted ? ' (Pred.)' : isLastMonth ? ' (Last Mo.)' : ' (Actual)'}`,
                   ].map((h, i) => (
                     <th key={h} style={{
                       padding: '10px 16px', color: '#444', fontSize: 10,
@@ -600,7 +744,7 @@ export default function ModelOverviewPage() {
               <tbody>
                 {models.map((model) => {
                   const deal      = MODEL_DEALS[model]
-                  const platforms = data[model] ?? {}
+                  const platforms = activeData[model] ?? {}
                   const active    = PLATFORM_ORDER.filter(p => p in platforms)
                   if (active.length === 0) return null
 
@@ -609,10 +753,12 @@ export default function ModelOverviewPage() {
                     const rev = getVal(platforms, p, useGross)
                     return s + (deal.type === 'salary' ? rev : rev * agencySplit(deal, p))
                   }, 0)
+                  const ggGross    = ggGrossByModel[model] ?? 0
+                  const ggRev      = useGross ? ggGross : ggGross * NET
                   const salary     = deal.type === 'salary' ? deal.amount : 0
                   const mCost      = runningCostForModel(model)
-                  const displayRev = showPredicted ? project(totalRev)  : totalRev
-                  const displayAg  = showPredicted ? project(agencyRev) : agencyRev
+                  const displayRev = (showPredicted ? project(totalRev)  : totalRev)  + ggRev
+                  const displayAg  = (showPredicted ? project(agencyRev) : agencyRev) + ggRev
                   const displayPr  = displayAg - salary - mCost
                   const pColor     = displayPr >= 0 ? GREEN : RED
 
@@ -647,7 +793,7 @@ export default function ModelOverviewPage() {
                           borderRadius: 6, padding: '3px 10px', fontSize: 11, fontWeight: 600,
                         }}>{dealLabel}</span>
                       </td>
-                      {totalRunningCosts > 0 && (
+                      {totalOverhead > 0 && (
                         <td style={{ padding: '12px 16px', textAlign: 'right', color: RED, fontFamily: 'monospace', fontSize: 12 }}>
                           −{fmt(mCost)}
                         </td>
@@ -667,8 +813,8 @@ export default function ModelOverviewPage() {
                   <td style={{ padding: '12px 16px', textAlign: 'right', color: '#fff', fontFamily: 'monospace', fontWeight: 800 }}>{fmt(grandRevenue)}</td>
                   <td style={{ padding: '12px 16px', textAlign: 'right', color: ORANGE, fontFamily: 'monospace', fontWeight: 800 }}>{fmt(grandAgency)}</td>
                   <td />
-                  {totalRunningCosts > 0 && (
-                    <td style={{ padding: '12px 16px', textAlign: 'right', color: RED, fontFamily: 'monospace', fontWeight: 800 }}>−{fmt(totalRunningCosts)}</td>
+                  {totalOverhead > 0 && (
+                    <td style={{ padding: '12px 16px', textAlign: 'right', color: RED, fontFamily: 'monospace', fontWeight: 800 }}>−{fmt(totalOverhead)}</td>
                   )}
                   <td style={{ padding: '12px 16px', textAlign: 'right', color: grandProfit >= 0 ? GREEN : RED, fontFamily: 'monospace', fontWeight: 800 }}>{fmt(grandProfit)}</td>
                 </tr>
@@ -689,12 +835,14 @@ export default function ModelOverviewPage() {
               key={model}
               model={model}
               deal={MODEL_DEALS[model]}
-              platforms={data[model] ?? {}}
+              platforms={activeData[model] ?? {}}
               useGross={useGross}
               showPredicted={showPredicted}
-              dayOfMonth={dayOfMonth}
-              daysInMonth={daysInMonth}
+              dayOfMonth={activeDayOfMonth}
+              daysInMonth={activeDaysInMonth}
               runningCost={runningCostForModel(model)}
+              ggGrossRevenue={ggGrossByModel[model] ?? 0}
+              accountCosts={accountCostMap(model)}
               photoUrl={photos[model] ?? null}
             />
           ))}

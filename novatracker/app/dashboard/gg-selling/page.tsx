@@ -58,8 +58,47 @@ function fmtMoney(n: number) {
 
 function fmtDate(d: string | null) {
   if (!d) return '—'
-  const dt = new Date(d)
+  // Normalise to YYYY-MM-DD to avoid timezone shifts
+  const dateStr = d.slice(0, 10)
+  const dt = new Date(dateStr + 'T00:00:00')
+  if (isNaN(dt.getTime())) return '—'
   return `${dt.getDate()} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][dt.getMonth()]} ${dt.getFullYear()}`
+}
+
+// ── Expected completion based on current delivery pace ─────────────────────────
+type EstStatus = 'done' | 'no-data' | 'soon' | 'normal' | 'long'
+
+function calcExpectedCompletion(deal: Deal): {
+  dateLabel: string
+  daysLeft: number | null
+  status: EstStatus
+} {
+  const complete = deal.status === 'completed' || deal.subs_delivered >= deal.deal_amount
+  if (complete) return { dateLabel: 'Completed', daysLeft: 0, status: 'done' }
+
+  if (!deal.start_date || deal.subs_delivered <= 0) {
+    return { dateLabel: '—', daysLeft: null, status: 'no-data' }
+  }
+
+  const start  = new Date(deal.start_date + 'T00:00:00')
+  const today  = new Date(); today.setHours(0, 0, 0, 0)
+
+  // Days elapsed since start (minimum 1 to avoid division by zero)
+  const daysElapsed = Math.max(1, Math.floor((today.getTime() - start.getTime()) / 86400000))
+  const dailyRate   = deal.subs_delivered / daysElapsed
+
+  if (dailyRate <= 0) return { dateLabel: '—', daysLeft: null, status: 'no-data' }
+
+  const remaining = deal.deal_amount - deal.subs_delivered
+  const daysLeft  = Math.ceil(remaining / dailyRate)
+
+  const estDate = new Date(today)
+  estDate.setDate(today.getDate() + daysLeft)
+
+  const dateLabel = fmtDate(estDate.toISOString().slice(0, 10))
+  const status: EstStatus = daysLeft <= 7 ? 'soon' : daysLeft <= 21 ? 'normal' : 'long'
+
+  return { dateLabel, daysLeft, status }
 }
 
 // ── Page ─────────────────────────────────────────────────────────────────────
@@ -482,7 +521,7 @@ export default function GGSellingPage() {
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: '#0d0d0d' }}>
-                {['Model', 'Client', 'Price', 'Deal Size', 'Delivered', 'Progress', 'Start', 'End', 'Status', ''].map(h => (
+                {['Model', 'Client', 'Price', 'Deal Size', 'Delivered', 'Progress', 'Start', 'End', 'Est. Completion', 'Status', ''].map(h => (
                   <th key={h} style={{
                     padding: '9px 14px', fontSize: 10, fontWeight: 700, color: '#555',
                     textTransform: 'uppercase', letterSpacing: 0.7, textAlign: 'left',
@@ -497,6 +536,13 @@ export default function GGSellingPage() {
                 const pct      = deal.deal_amount > 0 ? Math.min(100, Math.round((deal.subs_delivered / deal.deal_amount) * 100)) : 0
                 const isLast   = i === visibleDeals.length - 1
                 const complete = deal.status === 'completed' || deal.subs_delivered >= deal.deal_amount
+
+                // Est. completion
+                const est = calcExpectedCompletion(deal)
+                const estColour = est.status === 'soon' || est.status === 'done' ? GREEN
+                  : est.status === 'normal' ? GOLD
+                  : est.status === 'long'   ? '#EF4444'
+                  : '#444'
 
                 return (
                   <tr key={deal.id} style={{
@@ -556,6 +602,21 @@ export default function GGSellingPage() {
                     <td style={{ padding: '10px 14px', color: '#666', fontSize: 11, whiteSpace: 'nowrap' }}>{fmtDate(deal.start_date)}</td>
                     {/* End */}
                     <td style={{ padding: '10px 14px', color: '#666', fontSize: 11, whiteSpace: 'nowrap' }}>{fmtDate(deal.end_date)}</td>
+                    {/* Est. Completion */}
+                    <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
+                      {est.status === 'no-data' ? (
+                        <span style={{ color: '#444', fontSize: 11 }}>—</span>
+                      ) : est.status === 'done' ? (
+                        <span style={{ color: GREEN, fontSize: 11, fontWeight: 700 }}>✓ Done</span>
+                      ) : (
+                        <div>
+                          <div style={{ color: estColour, fontSize: 12, fontWeight: 700 }}>{est.dateLabel}</div>
+                          <div style={{ color: estColour, fontSize: 10, opacity: 0.7, marginTop: 1 }}>
+                            in {est.daysLeft} day{est.daysLeft !== 1 ? 's' : ''}
+                          </div>
+                        </div>
+                      )}
+                    </td>
                     {/* Status */}
                     <td style={{ padding: '10px 14px' }}>
                       {complete

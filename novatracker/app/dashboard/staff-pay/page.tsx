@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, useCallback, useRef } from 'react'
+import Link from 'next/link'
 import { useRefreshKey } from '@/contexts/RefreshContext'
 
 // ── Theme ──────────────────────────────────────────────────────────────────────
@@ -18,6 +19,16 @@ const MUTED  = '#555'
 const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
 
 // ── Types ──────────────────────────────────────────────────────────────────────
+interface StaffAccount {
+  id: string
+  staff_name: string
+  username: string
+  team: string | null
+  crypto_address: string | null
+  active: boolean
+  created_at: string
+}
+
 interface WeeklyPay {
   id: string
   staff_name: string
@@ -273,7 +284,7 @@ function ImportSection({ onImported }: { onImported: () => void }) {
               <select value={team} onChange={e => setTeam(e.target.value)} style={sel}>
                 <option value="Chatting">Chatting</option>
                 <option value="Marketing">Marketing</option>
-                <option value="Management">Management</option>
+                <option value="Serbians">Serbians</option>
               </select>
             </div>
           </div>
@@ -382,39 +393,172 @@ const lbl: React.CSSProperties = { display: 'block', color: MUTED, fontSize: 11,
 const inp: React.CSSProperties = { background: '#1a1a1a', border: '1px solid ' + BORDER, borderRadius: 8, color: '#fff', fontSize: 13, padding: '9px 12px', width: '100%', outline: 'none', boxSizing: 'border-box' }
 const sel: React.CSSProperties = { background: '#1a1a1a', border: '1px solid ' + BORDER, borderRadius: 8, color: '#ccc', fontSize: 13, padding: '9px 12px', cursor: 'pointer', outline: 'none' }
 
-// ── Pay Summary Table ──────────────────────────────────────────────────────────
-function PaySummary({ records }: { records: WeeklyPay[] }) {
-  const [filterMonth, setFilterMonth] = useState<string>('all')
-  const [filterStaff, setFilterStaff] = useState<string>('all')
-  const [filterPaid, setFilterPaid]   = useState<'all' | 'paid' | 'unpaid'>('all')
-  const [updating, setUpdating]       = useState<string | null>(null)
+// ── Month Navigator ────────────────────────────────────────────────────────────
+const MONTH_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December']
 
-  // Distinct months and staff
-  const months = [...new Set(records.map(r => r.month_key).filter(Boolean))].sort().reverse() as string[]
-  const staff  = [...new Set(records.map(r => r.staff_name))].sort()
+function MonthNavigator({
+  year, month, onChange,
+}: {
+  year: number; month: number; onChange: (y: number, m: number) => void
+}) {
+  const now = new Date()
+  const isCurrent = year === now.getFullYear() && month === now.getMonth()
+  function prev() { month === 0 ? onChange(year - 1, 11) : onChange(year, month - 1) }
+  function next() { month === 11 ? onChange(year + 1, 0) : onChange(year, month + 1) }
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      <button onClick={prev} style={{ background: '#1a1a1a', border: '1px solid ' + BORDER, borderRadius: 8, color: '#888', width: 34, height: 34, cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>‹</button>
+      <div style={{ textAlign: 'center', minWidth: 160 }}>
+        <div style={{ color: '#fff', fontSize: 17, fontWeight: 800 }}>{MONTH_FULL[month]} {year}</div>
+        {isCurrent && <div style={{ color: GREEN, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, marginTop: 2 }}>Current Month</div>}
+      </div>
+      <button onClick={next} style={{ background: '#1a1a1a', border: '1px solid ' + BORDER, borderRadius: 8, color: '#888', width: 34, height: 34, cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>›</button>
+      {!isCurrent && (
+        <button onClick={() => onChange(now.getFullYear(), now.getMonth())} style={{ background: 'transparent', border: '1px solid ' + BORDER, borderRadius: 8, color: MUTED, fontSize: 11, fontWeight: 600, padding: '6px 12px', cursor: 'pointer' }}>
+          Today
+        </button>
+      )}
+    </div>
+  )
+}
 
-  const filtered = records.filter(r => {
-    if (filterMonth !== 'all' && r.month_key !== filterMonth) return false
+// ── ISO week date range helper ─────────────────────────────────────────────────
+function isoWeekStart(year: number, week: number): Date {
+  // Jan 4 is always in ISO week 1
+  const jan4 = new Date(year, 0, 4)
+  const dow = jan4.getDay() || 7  // 1 (Mon) – 7 (Sun)
+  const week1Mon = new Date(jan4.getTime() - (dow - 1) * 86400000)
+  return new Date(week1Mon.getTime() + (week - 1) * 7 * 86400000)
+}
+
+function weekDateRange(year: number, week: number): string {
+  const SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+  const start = isoWeekStart(year, week)
+  const end   = new Date(start.getTime() + 6 * 86400000)
+  const s = `${start.getDate()} ${SHORT[start.getMonth()]}`
+  const e = `${end.getDate()} ${SHORT[end.getMonth()]}`
+  return `${s} – ${e}`
+}
+
+// ── Staff Cost Summary ─────────────────────────────────────────────────────────
+function StaffCostSummary({ records, viewYear, viewMonth }: {
+  records: WeeklyPay[]
+  viewYear: number
+  viewMonth: number
+}) {
+  const monthKey  = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
+  const thisMonth = records.filter(r => r.month_key === monthKey)
+  const byStaff: Record<string, { total: number; team: string | null }> = {}
+
+  for (const r of thisMonth) {
+    if (!byStaff[r.staff_name]) byStaff[r.staff_name] = { total: 0, team: r.team }
+    byStaff[r.staff_name].total += r.total_pay ?? 0
+  }
+
+  const totalMonthly = Object.values(byStaff).reduce((s, v) => s + v.total, 0)
+  if (totalMonthly === 0) return null
+
+  return (
+    <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 12, overflow: 'hidden', marginBottom: 20 }}>
+      <div style={{ padding: '14px 20px', borderBottom: '1px solid ' + BORDER, background: '#0d0d0d', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div>
+          <h3 style={{ color: '#fff', fontSize: 14, fontWeight: 700, margin: 0 }}>Staff Cost — {MONTH_FULL[viewMonth]} {viewYear}</h3>
+          <p style={{ color: MUTED, fontSize: 12, margin: '3px 0 0' }}>Total staff pay this calendar month</p>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div style={{ color: MUTED, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8 }}>Monthly Total</div>
+          <div style={{ color: RED, fontSize: 20, fontWeight: 800 }}>{fmt(totalMonthly)}</div>
+        </div>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: '14px 20px' }}>
+        {Object.entries(byStaff).sort((a, b) => b[1].total - a[1].total).map(([name, v]) => (
+          <div key={name} style={{ background: CARD2, border: '1px solid ' + BORDER, borderRadius: 8, padding: '8px 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ color: '#fff', fontSize: 13, fontWeight: 600 }}>{name}</span>
+            {v.team && <span style={{ color: MUTED, fontSize: 11 }}>{v.team}</span>}
+            <span style={{ color: ORANGE, fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>{fmt(v.total)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// ── Pay Summary — monthly view, grouped by week ────────────────────────────────
+function PaySummary({
+  records,
+  viewYear,
+  viewMonth,
+  onMonthChange,
+  onDelete,
+  onTogglePaid,
+}: {
+  records: WeeklyPay[]
+  viewYear: number
+  viewMonth: number
+  onMonthChange: (y: number, m: number) => void
+  onDelete: (id: string) => void
+  onTogglePaid: (id: string, paid: boolean) => void
+}) {
+  const [filterStaff, setFilterStaff]       = useState<string>('all')
+  const [filterPaid, setFilterPaid]         = useState<'all' | 'paid' | 'unpaid'>('all')
+  const [updating, setUpdating]             = useState<string | null>(null)
+  const [deleting, setDeleting]             = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete]   = useState<string | null>(null)
+  const [copiedAddr, setCopiedAddr]         = useState<string | null>(null)
+
+  const monthKey     = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
+  const allStaff     = [...new Set(records.map(r => r.staff_name))].sort()
+
+  // Filter to selected month first, then apply staff / paid filters
+  const monthRecords = records.filter(r => r.month_key === monthKey)
+  const filtered     = monthRecords.filter(r => {
     if (filterStaff !== 'all' && r.staff_name !== filterStaff) return false
-    if (filterPaid === 'paid'   && !r.paid)  return false
-    if (filterPaid === 'unpaid' && r.paid)   return false
+    if (filterPaid  === 'paid'   && !r.paid) return false
+    if (filterPaid  === 'unpaid' && r.paid)  return false
     return true
   })
 
-  const totalPay     = filtered.reduce((s, r) => s + (r.total_pay ?? 0), 0)
-  const totalUnpaid  = filtered.filter(r => !r.paid).reduce((s, r) => s + (r.total_pay ?? 0), 0)
-  const totalRecords = filtered.length
+  const monthTotal  = monthRecords.reduce((s, r) => s + (r.total_pay ?? 0), 0)
+  const monthUnpaid = monthRecords.filter(r => !r.paid).reduce((s, r) => s + (r.total_pay ?? 0), 0)
+
+  // Collect distinct week numbers from filtered records, ascending
+  const weekNums = [...new Set(filtered.map(r => r.week_number).filter((n): n is number => n !== null))].sort((a, b) => b - a)
 
   async function togglePaid(r: WeeklyPay) {
+    const newPaid = !r.paid
+    // Optimistic update immediately — no page refresh, no scroll jump
+    onTogglePaid(r.id, newPaid)
     setUpdating(r.id)
-    await fetch('/api/staff-pay', {
+    const res = await fetch('/api/staff-pay', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: r.id, paid: !r.paid }),
+      body: JSON.stringify({ id: r.id, paid: newPaid }),
     })
     setUpdating(null)
-    // trigger re-fetch via parent
-    window.dispatchEvent(new Event('staff-pay-refresh'))
+    // If it failed, revert
+    if (!res.ok) onTogglePaid(r.id, r.paid)
+  }
+
+  async function deleteRecord(r: WeeklyPay) {
+    if (confirmDelete !== r.id) {
+      // First click — ask for confirmation
+      setConfirmDelete(r.id)
+      setTimeout(() => setConfirmDelete(c => c === r.id ? null : c), 3000)
+      return
+    }
+    // Second click — confirmed
+    setConfirmDelete(null)
+    setDeleting(r.id)
+    const res = await fetch(`/api/staff-pay?id=${r.id}`, { method: 'DELETE' })
+    setDeleting(null)
+    if (res.ok) onDelete(r.id)
+  }
+
+  function copyAddress(id: string, address: string) {
+    navigator.clipboard.writeText(address).then(() => {
+      setCopiedAddr(id)
+      setTimeout(() => setCopiedAddr(a => a === id ? null : a), 2000)
+    }).catch(() => {})
   }
 
   if (records.length === 0) {
@@ -426,144 +570,749 @@ function PaySummary({ records }: { records: WeeklyPay[] }) {
   }
 
   return (
-    <div>
-      {/* Summary chips */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 20 }}>
+    <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 14, overflow: 'hidden' }}>
+
+      {/* ── Header: month navigator + filters ── */}
+      <div style={{
+        padding: '16px 24px', borderBottom: '1px solid ' + BORDER, background: '#0d0d0d',
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12,
+      }}>
+        <MonthNavigator year={viewYear} month={viewMonth} onChange={onMonthChange} />
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <select value={filterStaff} onChange={e => setFilterStaff(e.target.value)} style={sel}>
+            <option value="all">All Staff</option>
+            {allStaff.map(s => <option key={s} value={s}>{s}</option>)}
+          </select>
+          <select value={filterPaid} onChange={e => setFilterPaid(e.target.value as typeof filterPaid)} style={sel}>
+            <option value="all">All</option>
+            <option value="unpaid">Unpaid only</option>
+            <option value="paid">Paid only</option>
+          </select>
+        </div>
+      </div>
+
+      {/* ── Summary chips ── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, padding: '16px 24px', borderBottom: '1px solid ' + BORDER }}>
         {[
-          { label: 'Total Pay (filtered)', value: fmtK(totalPay), color: ORANGE },
-          { label: 'Unpaid Amount', value: fmtK(totalUnpaid), color: RED },
-          { label: 'Paid Amount', value: fmtK(totalPay - totalUnpaid), color: GREEN },
-          { label: 'Records', value: String(totalRecords), color: BLUE },
+          { label: MONTH_FULL[viewMonth] + ' Total',  value: fmtK(monthTotal),              color: ORANGE },
+          { label: 'Unpaid',                           value: fmtK(monthUnpaid),             color: RED    },
+          { label: 'Paid',                             value: fmtK(monthTotal - monthUnpaid), color: GREEN  },
+          { label: 'Weeks in view',                    value: String(weekNums.length),        color: BLUE   },
         ].map(c => (
-          <div key={c.label} style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 10, padding: '14px 18px' }}>
+          <div key={c.label} style={{ background: CARD2, border: '1px solid ' + BORDER, borderRadius: 10, padding: '14px 18px' }}>
             <div style={{ color: MUTED, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 4 }}>{c.label}</div>
             <div style={{ color: c.color, fontSize: 22, fontWeight: 800 }}>{c.value}</div>
           </div>
         ))}
       </div>
 
-      {/* Filters */}
-      <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-        <select value={filterMonth} onChange={e => setFilterMonth(e.target.value)} style={sel}>
-          <option value="all">All Months</option>
-          {months.map(m => <option key={m} value={m}>{m}</option>)}
-        </select>
-        <select value={filterStaff} onChange={e => setFilterStaff(e.target.value)} style={sel}>
-          <option value="all">All Staff</option>
-          {staff.map(s => <option key={s} value={s}>{s}</option>)}
-        </select>
-        <select value={filterPaid} onChange={e => setFilterPaid(e.target.value as typeof filterPaid)} style={sel}>
-          <option value="all">All</option>
-          <option value="unpaid">Unpaid only</option>
-          <option value="paid">Paid only</option>
-        </select>
-        <div style={{ color: MUTED, fontSize: 12, display: 'flex', alignItems: 'center', marginLeft: 'auto' }}>
-          {filtered.length} records
-        </div>
-      </div>
+      {/* ── Week sections ── */}
+      <div style={{ padding: '20px 24px' }}>
+        {weekNums.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '40px 0', color: MUTED, fontSize: 13 }}>
+            No staff pay records for {MONTH_FULL[viewMonth]} {viewYear}.
+          </div>
+        ) : weekNums.map(weekNum => {
+          const weekRecords = filtered.filter(r => r.week_number === weekNum)
+          const weekTotal   = weekRecords.reduce((s, r) => s + (r.total_pay ?? 0), 0)
+          const weekUnpaid  = weekRecords.filter(r => !r.paid).reduce((s, r) => s + (r.total_pay ?? 0), 0)
+          const weekYear    = weekRecords[0]?.year ?? viewYear
+          const dateRange   = weekDateRange(weekYear, weekNum)
 
-      {/* Table */}
-      <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 12, overflow: 'hidden' }}>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid ' + BORDER, background: '#0d0d0d' }}>
-                {['Staff', 'Team', 'Week', 'Year', 'Total Pay', 'Crypto Wallet', 'Month', 'Paid'].map((h, i) => (
-                  <th key={h} style={{ padding: '10px 16px', textAlign: i >= 4 ? 'right' : 'left', color: MUTED, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, whiteSpace: 'nowrap' }}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((r, i) => (
-                <tr key={r.id} style={{ borderBottom: '1px solid ' + BORDER, background: i % 2 === 0 ? 'transparent' : CARD2 }}>
-                  <td style={{ padding: '10px 16px', fontWeight: 700, color: '#fff' }}>{r.staff_name}</td>
-                  <td style={{ padding: '10px 16px' }}>
-                    {r.team && (
-                      <span style={{
-                        background: r.team === 'Chatting' ? BLUE + '22' : PURPLE + '22',
-                        color: r.team === 'Chatting' ? BLUE : PURPLE,
-                        border: `1px solid ${r.team === 'Chatting' ? BLUE : PURPLE}44`,
-                        borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 600,
-                      }}>{r.team}</span>
-                    )}
-                  </td>
-                  <td style={{ padding: '10px 16px', color: '#aaa' }}>Wk {r.week_number}</td>
-                  <td style={{ padding: '10px 16px', color: '#aaa' }}>{r.year}</td>
-                  <td style={{ padding: '10px 16px', textAlign: 'right', color: ORANGE, fontWeight: 700, fontFamily: 'monospace' }}>{fmt(r.total_pay)}</td>
-                  <td style={{ padding: '10px 16px', textAlign: 'right' }}>
-                    {r.crypto_address ? (
-                      <span style={{ color: '#666', fontSize: 11, fontFamily: 'monospace' }}>
-                        {r.crypto_address.slice(0, 8)}…{r.crypto_address.slice(-6)}
-                      </span>
-                    ) : <span style={{ color: MUTED }}>—</span>}
-                  </td>
-                  <td style={{ padding: '10px 16px', textAlign: 'right', color: '#aaa', fontSize: 12 }}>{r.month_key ?? '—'}</td>
-                  <td style={{ padding: '10px 16px', textAlign: 'right' }}>
-                    <button
-                      onClick={() => togglePaid(r)}
-                      disabled={updating === r.id}
-                      style={{
-                        background: r.paid ? GREEN + '22' : '#1a1a1a',
-                        border: '1px solid ' + (r.paid ? GREEN : BORDER),
-                        borderRadius: 6, color: r.paid ? GREEN : MUTED,
-                        fontSize: 11, fontWeight: 700, padding: '3px 10px', cursor: 'pointer',
-                        minWidth: 60,
-                      }}
-                    >
-                      {updating === r.id ? '…' : r.paid ? '✓ Paid' : 'Unpaid'}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+          return (
+            <div key={weekNum} style={{ marginBottom: 28 }}>
+
+              {/* Week header with big total */}
+              <div style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                padding: '14px 20px',
+                background: 'linear-gradient(90deg, rgba(249,115,22,0.10) 0%, rgba(249,115,22,0.02) 100%)',
+                borderRadius: '10px 10px 0 0',
+                border: '1px solid ' + BORDER, borderBottom: 'none',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                  <div style={{ width: 3, height: 22, background: ORANGE, borderRadius: 999, flexShrink: 0 }} />
+                  <div>
+                    <div style={{ color: '#fff', fontSize: 15, fontWeight: 800 }}>Week {weekNum}</div>
+                    <div style={{ color: MUTED, fontSize: 11, marginTop: 2 }}>
+                      {dateRange} · {weekRecords.length} staff member{weekRecords.length !== 1 ? 's' : ''}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Week total (and outstanding) in big numbers */}
+                <div style={{ display: 'flex', gap: 32, alignItems: 'center' }}>
+                  {weekUnpaid > 0 && (
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ color: MUTED, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8 }}>Outstanding</div>
+                      <div style={{ color: RED, fontSize: 20, fontWeight: 800, fontFamily: 'monospace' }}>{fmt(weekUnpaid)}</div>
+                    </div>
+                  )}
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ color: MUTED, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8 }}>Week Total</div>
+                    <div style={{ color: ORANGE, fontSize: 28, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -1 }}>{fmt(weekTotal)}</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Staff rows for this week */}
+              <div style={{ border: '1px solid ' + BORDER, borderRadius: '0 0 10px 10px', overflow: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 700 }}>
+                  <thead>
+                    <tr style={{ background: '#0a0a0a', borderBottom: '1px solid ' + BORDER }}>
+                      {[
+                        { label: 'Staff',        align: 'left'  },
+                        { label: 'Team',         align: 'left'  },
+                        { label: 'Total Pay',    align: 'right' },
+                        { label: 'Crypto Wallet',align: 'left'  },
+                        { label: 'Paid',         align: 'center'},
+                        { label: '',             align: 'center'},
+                      ].map(({ label, align }) => (
+                        <th key={label} style={{ padding: '8px 16px', textAlign: align as React.CSSProperties['textAlign'], color: MUTED, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, whiteSpace: 'nowrap' }}>{label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {weekRecords.map((r, i) => {
+                      const isConfirming = confirmDelete === r.id
+                      const isDeleting   = deleting === r.id
+                      const isCopied     = copiedAddr === r.id
+
+                      return (
+                        <tr key={r.id} style={{ borderBottom: i < weekRecords.length - 1 ? '1px solid ' + BORDER : 'none', background: i % 2 === 0 ? 'transparent' : CARD2, opacity: isDeleting ? 0.4 : 1, transition: 'opacity 0.2s' }}>
+
+                          {/* Staff name — links to individual pay sheet */}
+                          <td style={{ padding: '12px 16px', fontWeight: 700, color: '#fff', whiteSpace: 'nowrap' }}>
+                            <Link
+                              href={`/dashboard/staff-pay/${encodeURIComponent(r.staff_name)}`}
+                              style={{ color: '#fff', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                              onMouseEnter={e => (e.currentTarget.style.color = ORANGE)}
+                              onMouseLeave={e => (e.currentTarget.style.color = '#fff')}
+                            >
+                              {r.staff_name}
+                              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.4 }}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                            </Link>
+                          </td>
+
+                          {/* Team badge */}
+                          <td style={{ padding: '12px 16px' }}>
+                            {r.team && (
+                              <span style={{
+                                background: r.team === 'Chatting' ? BLUE + '22' : PURPLE + '22',
+                                color: r.team === 'Chatting' ? BLUE : PURPLE,
+                                border: `1px solid ${r.team === 'Chatting' ? BLUE : PURPLE}44`,
+                                borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap',
+                              }}>{r.team}</span>
+                            )}
+                          </td>
+
+                          {/* Total pay — big and prominent */}
+                          <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            <span style={{ color: ORANGE, fontSize: 20, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -0.5 }}>
+                              {fmt(r.total_pay)}
+                            </span>
+                          </td>
+
+                          {/* Crypto address — full + copy button */}
+                          <td style={{ padding: '12px 16px', maxWidth: 320 }}>
+                            {r.crypto_address ? (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <span style={{
+                                  color: '#aaa', fontSize: 12, fontFamily: 'monospace',
+                                  wordBreak: 'break-all', lineHeight: 1.5, flex: 1,
+                                }}>
+                                  {r.crypto_address}
+                                </span>
+                                <button
+                                  onClick={() => copyAddress(r.id, r.crypto_address!)}
+                                  title="Copy wallet address"
+                                  style={{
+                                    flexShrink: 0,
+                                    display: 'inline-flex', alignItems: 'center', gap: 4,
+                                    padding: '4px 10px', borderRadius: 6, cursor: 'pointer',
+                                    background: isCopied ? GREEN + '22' : '#1e1e1e',
+                                    border: '1px solid ' + (isCopied ? GREEN + '55' : BORDER),
+                                    color: isCopied ? GREEN : '#888',
+                                    fontSize: 11, fontWeight: 700, transition: 'all 0.15s',
+                                  }}
+                                >
+                                  {isCopied ? (
+                                    <>
+                                      <svg width="10" height="10" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd"/></svg>
+                                      Copied
+                                    </>
+                                  ) : (
+                                    <>
+                                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+                                      Copy
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            ) : <span style={{ color: MUTED }}>—</span>}
+                          </td>
+
+                          {/* Paid toggle */}
+                          <td style={{ padding: '12px 16px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                            <button
+                              onClick={() => togglePaid(r)}
+                              disabled={updating === r.id}
+                              style={{
+                                background: r.paid ? GREEN + '22' : '#1a1a1a',
+                                border: '1px solid ' + (r.paid ? GREEN : BORDER),
+                                borderRadius: 6, color: r.paid ? GREEN : MUTED,
+                                fontSize: 11, fontWeight: 700, padding: '4px 12px', cursor: 'pointer', minWidth: 68,
+                              }}
+                            >
+                              {updating === r.id ? '…' : r.paid ? '✓ Paid' : 'Unpaid'}
+                            </button>
+                          </td>
+
+                          {/* Delete */}
+                          <td style={{ padding: '12px 16px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                            <button
+                              onClick={() => deleteRecord(r)}
+                              disabled={isDeleting}
+                              title={isConfirming ? 'Click again to confirm delete' : 'Delete this record'}
+                              style={{
+                                display: 'inline-flex', alignItems: 'center', gap: 4,
+                                padding: '4px 10px', borderRadius: 6, cursor: isDeleting ? 'not-allowed' : 'pointer',
+                                background: isConfirming ? RED + '20' : 'transparent',
+                                border: '1px solid ' + (isConfirming ? RED + '55' : '#2a2a2a'),
+                                color: isConfirming ? RED : '#444',
+                                fontSize: 11, fontWeight: 700, transition: 'all 0.15s',
+                              }}
+                            >
+                              {isDeleting ? '…' : isConfirming ? (
+                                <>
+                                  <svg width="10" height="10" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd"/></svg>
+                                  Confirm?
+                                </>
+                              ) : (
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/>
+                                </svg>
+                              )}
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )
+        })}
       </div>
     </div>
   )
 }
 
-// ── Staff Cost Summary ─────────────────────────────────────────────────────────
-function StaffCostSummary({ records }: { records: WeeklyPay[] }) {
-  const now = new Date()
-  const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+// ── Staff Members Grid ─────────────────────────────────────────────────────────
+function StaffMembersTab({ records }: { records: WeeklyPay[] }) {
+  const [accounts, setAccounts] = useState<{ id: string; staff_name: string; team: string | null; active: boolean }[]>([])
+  const [loading, setLoading]   = useState(true)
 
-  const thisMonth = records.filter(r => r.month_key === currentMonthKey)
-  const byStaff: Record<string, { total: number; team: string | null }> = {}
+  useEffect(() => {
+    fetch('/api/staff-accounts')
+      .then(r => r.json())
+      .then(j => { if (!j.error) setAccounts(j) })
+      .finally(() => setLoading(false))
+  }, [])
 
-  for (const r of thisMonth) {
-    if (!byStaff[r.staff_name]) byStaff[r.staff_name] = { total: 0, team: r.team }
-    byStaff[r.staff_name].total += r.total_pay ?? 0
+  // Build per-staff stats from weekly pay records
+  const statsMap: Record<string, { totalEarned: number; lastWeek: number | null; lastYear: number | null; unpaid: number }> = {}
+  for (const r of records) {
+    if (!statsMap[r.staff_name]) statsMap[r.staff_name] = { totalEarned: 0, lastWeek: null, lastYear: null, unpaid: 0 }
+    statsMap[r.staff_name].totalEarned += r.total_pay ?? 0
+    if (!r.paid) statsMap[r.staff_name].unpaid += r.total_pay ?? 0
+    // Most recent week
+    const s = statsMap[r.staff_name]
+    if (s.lastYear === null || (r.year ?? 0) > s.lastYear! || ((r.year ?? 0) === s.lastYear! && (r.week_number ?? 0) > s.lastWeek!)) {
+      s.lastYear = r.year; s.lastWeek = r.week_number
+    }
   }
 
-  const totalMonthly = Object.values(byStaff).reduce((s, v) => s + v.total, 0)
+  // Combine accounts list + any staff in records not in accounts
+  const namesFromRecords = [...new Set(records.map(r => r.staff_name))]
+  const accountNames = new Set(accounts.map(a => a.staff_name))
+  const extraNames = namesFromRecords.filter(n => !accountNames.has(n))
 
-  if (totalMonthly === 0) return null
+  const allStaff = [
+    ...accounts.map(a => ({ name: a.staff_name, team: a.team, active: a.active })),
+    ...extraNames.map(n => ({ name: n, team: records.find(r => r.staff_name === n)?.team ?? null, active: true })),
+  ].sort((a, b) => a.name.localeCompare(b.name))
+
+  if (loading) return <div style={{ textAlign: 'center', padding: 80, color: MUTED }}>Loading…</div>
+
+  if (allStaff.length === 0) {
+    return (
+      <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 14, padding: '60px 20px', textAlign: 'center' }}>
+        <p style={{ fontSize: 32, margin: '0 0 12px' }}>👥</p>
+        <p style={{ color: '#888', fontSize: 14, margin: '0 0 6px', fontWeight: 600 }}>No staff yet</p>
+        <p style={{ color: MUTED, fontSize: 13, margin: 0 }}>Create staff accounts in the <strong style={{ color: ORANGE }}>Staff Accounts</strong> tab, or import pay data via <strong style={{ color: ORANGE }}>Import CSV</strong>.</p>
+      </div>
+    )
+  }
 
   return (
-    <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 12, overflow: 'hidden', marginBottom: 28 }}>
-      <div style={{ padding: '14px 20px', borderBottom: '1px solid ' + BORDER, background: '#0d0d0d', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 }}>
+      {allStaff.map(s => {
+        const stats = statsMap[s.name]
+        return (
+          <Link
+            key={s.name}
+            href={`/dashboard/staff-pay/${encodeURIComponent(s.name)}`}
+            style={{ textDecoration: 'none', color: 'inherit' }}
+          >
+            <div style={{
+              background: CARD, border: '1px solid ' + BORDER, borderRadius: 14, padding: '18px 20px',
+              cursor: 'pointer', transition: 'border-color 0.15s, background 0.15s',
+              opacity: s.active ? 1 : 0.5,
+            }}
+              onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.borderColor = ORANGE + '66'; (e.currentTarget as HTMLDivElement).style.background = ORANGE + '08' }}
+              onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.borderColor = BORDER; (e.currentTarget as HTMLDivElement).style.background = CARD }}
+            >
+              {/* Name + team */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+                <div style={{
+                  width: 42, height: 42, borderRadius: 11, background: ORANGE + '22',
+                  border: '1.5px solid ' + ORANGE + '44', display: 'flex', alignItems: 'center',
+                  justifyContent: 'center', fontSize: 18, fontWeight: 800, color: ORANGE, flexShrink: 0,
+                }}>
+                  {s.name.charAt(0).toUpperCase()}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ color: '#fff', fontSize: 15, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.name}</div>
+                  {s.team && (
+                    <span style={{
+                      display: 'inline-block', marginTop: 3,
+                      background: s.team === 'Chatting' ? BLUE + '22' : PURPLE + '22',
+                      color: s.team === 'Chatting' ? BLUE : PURPLE,
+                      border: `1px solid ${s.team === 'Chatting' ? BLUE : PURPLE}44`,
+                      borderRadius: 5, padding: '1px 7px', fontSize: 10, fontWeight: 600,
+                    }}>{s.team}</span>
+                  )}
+                </div>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: MUTED, flexShrink: 0 }}><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+
+              {/* Stats */}
+              {stats ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div style={{ background: CARD2, borderRadius: 8, padding: '10px 12px' }}>
+                    <div style={{ color: MUTED, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.7, marginBottom: 3 }}>Total Earned</div>
+                    <div style={{ color: ORANGE, fontSize: 16, fontWeight: 800, fontFamily: 'monospace' }}>{fmt(stats.totalEarned)}</div>
+                  </div>
+                  <div style={{ background: CARD2, borderRadius: 8, padding: '10px 12px' }}>
+                    <div style={{ color: MUTED, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.7, marginBottom: 3 }}>Outstanding</div>
+                    <div style={{ color: stats.unpaid > 0 ? RED : GREEN, fontSize: 16, fontWeight: 800, fontFamily: 'monospace' }}>
+                      {stats.unpaid > 0 ? fmt(stats.unpaid) : '✓ All paid'}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ background: CARD2, borderRadius: 8, padding: '12px 14px', textAlign: 'center' }}>
+                  <span style={{ color: MUTED, fontSize: 12 }}>No pay records yet — click to view daily logs</span>
+                </div>
+              )}
+            </div>
+          </Link>
+        )
+      })}
+    </div>
+  )
+}
+
+// ── Staff Accounts ─────────────────────────────────────────────────────────────
+const BLANK_FORM = { staff_name: '', username: '', password: '', team: 'Chatting', crypto_address: '' }
+
+function StaffAccountsSection() {
+  const [accounts, setAccounts]     = useState<StaffAccount[]>([])
+  const [loading, setLoading]       = useState(true)
+  const [adding, setAdding]         = useState(false)
+  const [editId, setEditId]         = useState<string | null>(null)
+  const [confirmDel, setConfirmDel] = useState<string | null>(null)
+  const [status, setStatus]         = useState<{ type: 'success' | 'error'; msg: string } | null>(null)
+  const [newForm, setNewForm]       = useState(BLANK_FORM)
+  const [editForm, setEditForm]     = useState<{ staff_name: string; username: string; new_password: string; team: string; crypto_address: string }>({ staff_name: '', username: '', new_password: '', team: 'Chatting', crypto_address: '' })
+  const [showNewPw, setShowNewPw]   = useState(false)
+  const [showEditPw, setShowEditPw] = useState(false)
+  const [saving, setSaving]         = useState(false)
+  const [copiedPw, setCopiedPw]     = useState<string | null>(null)
+
+  function genPassword() {
+    const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789!@#$'
+    return Array.from({ length: 12 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
+  }
+
+  async function load() {
+    setLoading(true)
+    const res  = await fetch('/api/staff-accounts')
+    const json = await res.json()
+    if (!json.error) setAccounts(json)
+    setLoading(false)
+  }
+
+  useEffect(() => { load() }, [])
+
+  async function handleAdd() {
+    if (!newForm.staff_name || !newForm.username || !newForm.password) {
+      setStatus({ type: 'error', msg: 'Name, username and password are all required' })
+      return
+    }
+    setSaving(true)
+    const res  = await fetch('/api/staff-accounts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newForm),
+    })
+    const json = await res.json()
+    setSaving(false)
+    if (json.error) {
+      setStatus({ type: 'error', msg: json.error.includes('unique') ? `Username "${newForm.username}" is already taken` : json.error })
+    } else {
+      setStatus({ type: 'success', msg: `✓ Account created — ${newForm.staff_name} can now log in with "${newForm.username}"` })
+      setNewForm(BLANK_FORM)
+      setAdding(false)
+      load()
+    }
+  }
+
+  function startEdit(acc: StaffAccount) {
+    setEditId(acc.id)
+    setShowEditPw(false)
+    setEditForm({ staff_name: acc.staff_name, username: acc.username, new_password: '', team: acc.team ?? 'Chatting', crypto_address: acc.crypto_address ?? '' })
+  }
+
+  async function handleSaveEdit() {
+    if (!editId) return
+    setSaving(true)
+    const patch: Record<string, string | boolean> = {
+      staff_name: editForm.staff_name,
+      username:   editForm.username,
+      team:       editForm.team,
+      crypto_address: editForm.crypto_address,
+    }
+    if (editForm.new_password) patch.password = editForm.new_password
+    const res  = await fetch('/api/staff-accounts', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: editId, ...patch }),
+    })
+    const json = await res.json()
+    setSaving(false)
+    if (json.error) {
+      setStatus({ type: 'error', msg: json.error })
+    } else {
+      setEditId(null)
+      setStatus({ type: 'success', msg: '✓ Account updated' })
+      load()
+    }
+  }
+
+  async function handleToggleActive(acc: StaffAccount) {
+    await fetch('/api/staff-accounts', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: acc.id, active: !acc.active }),
+    })
+    load()
+  }
+
+  async function handleDelete(id: string) {
+    if (confirmDel !== id) {
+      setConfirmDel(id)
+      setTimeout(() => setConfirmDel(c => c === id ? null : c), 3000)
+      return
+    }
+    setConfirmDel(null)
+    await fetch(`/api/staff-accounts?id=${id}`, { method: 'DELETE' })
+    load()
+  }
+
+  function copyPw(id: string, pw: string) {
+    navigator.clipboard.writeText(pw).then(() => {
+      setCopiedPw(id)
+      setTimeout(() => setCopiedPw(c => c === id ? null : c), 2000)
+    })
+  }
+
+  return (
+    <div>
+      {/* ── Header ── */}
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h3 style={{ color: '#fff', fontSize: 14, fontWeight: 700, margin: 0 }}>Staff Cost — {MONTH_NAMES[now.getMonth()]} {now.getFullYear()}</h3>
-          <p style={{ color: MUTED, fontSize: 12, margin: '3px 0 0' }}>Total staff pay this calendar month</p>
+          <h2 style={{ color: '#fff', fontSize: 18, fontWeight: 800, margin: '0 0 4px' }}>Staff Accounts</h2>
+          <p style={{ color: MUTED, fontSize: 13, margin: 0 }}>Create and manage logins for the Staff Portal at <span style={{ color: BLUE, fontFamily: 'monospace', fontSize: 12 }}>novatracker-sigma.vercel.app/staff-portal</span></p>
         </div>
-        <div style={{ textAlign: 'right' }}>
-          <div style={{ color: MUTED, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8 }}>Monthly Total</div>
-          <div style={{ color: RED, fontSize: 20, fontWeight: 800 }}>{fmt(totalMonthly)}</div>
-        </div>
+        <button
+          onClick={() => { setAdding(a => !a); setStatus(null) }}
+          style={{
+            background: adding ? '#1a1a1a' : ORANGE, color: adding ? MUTED : '#fff',
+            border: `1px solid ${adding ? BORDER : ORANGE}`, borderRadius: 8,
+            padding: '9px 18px', fontSize: 13, fontWeight: 700, cursor: 'pointer',
+          }}
+        >
+          {adding ? '✕ Cancel' : '+ Add Staff Member'}
+        </button>
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: '14px 20px' }}>
-        {Object.entries(byStaff).sort((a, b) => b[1].total - a[1].total).map(([name, v]) => (
-          <div key={name} style={{
-            background: CARD2, border: '1px solid ' + BORDER, borderRadius: 8, padding: '8px 14px',
-            display: 'flex', alignItems: 'center', gap: 10,
-          }}>
-            <span style={{ color: '#fff', fontSize: 13, fontWeight: 600 }}>{name}</span>
-            {v.team && <span style={{ color: MUTED, fontSize: 11 }}>{v.team}</span>}
-            <span style={{ color: ORANGE, fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>{fmt(v.total)}</span>
+
+      {/* ── Status ── */}
+      {status && (
+        <div style={{
+          background: status.type === 'success' ? GREEN + '18' : RED + '18',
+          border: '1px solid ' + (status.type === 'success' ? GREEN : RED) + '44',
+          borderRadius: 8, padding: '10px 16px', marginBottom: 16,
+          color: status.type === 'success' ? GREEN : RED, fontSize: 13, fontWeight: 600,
+        }}>
+          {status.msg}
+        </div>
+      )}
+
+      {/* ── Add Form ── */}
+      {adding && (
+        <div style={{ background: CARD, border: '1px solid ' + ORANGE + '44', borderRadius: 12, padding: '20px', marginBottom: 20 }}>
+          <p style={{ color: ORANGE, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, margin: '0 0 16px' }}>New Staff Account</p>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
+            <div>
+              <label style={lbl}>Full Name</label>
+              <input value={newForm.staff_name} onChange={e => setNewForm(f => ({ ...f, staff_name: e.target.value }))} placeholder="e.g. Yves" style={inp} />
+            </div>
+            <div>
+              <label style={lbl}>Team</label>
+              <select value={newForm.team} onChange={e => setNewForm(f => ({ ...f, team: e.target.value }))} style={sel}>
+                <option value="Chatting">Chatting</option>
+                <option value="Serbians">Serbians</option>
+                <option value="Marketing">Marketing</option>
+              </select>
+            </div>
+            <div>
+              <label style={lbl}>Username</label>
+              <input value={newForm.username} onChange={e => setNewForm(f => ({ ...f, username: e.target.value.toLowerCase() }))} placeholder="e.g. yves" style={{ ...inp, fontFamily: 'monospace' }} autoCorrect="off" autoCapitalize="none" />
+            </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                <label style={{ ...lbl, marginBottom: 0 }}>Password</label>
+                <button
+                  type="button"
+                  onClick={() => { setNewForm(f => ({ ...f, password: genPassword() })); setShowNewPw(true) }}
+                  style={{ background: PURPLE + '22', border: '1px solid ' + PURPLE + '44', borderRadius: 5, color: PURPLE, fontSize: 10, fontWeight: 700, padding: '2px 8px', cursor: 'pointer', letterSpacing: 0.3 }}
+                >
+                  ⚡ Generate
+                </button>
+              </div>
+              <div style={{ position: 'relative' }}>
+                <input
+                  type={showNewPw ? 'text' : 'password'}
+                  value={newForm.password}
+                  onChange={e => setNewForm(f => ({ ...f, password: e.target.value }))}
+                  placeholder="set a password"
+                  style={{ ...inp, paddingRight: 40, fontFamily: showNewPw ? 'monospace' : 'inherit' }}
+                />
+                <button type="button" onClick={() => setShowNewPw(p => !p)} style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: MUTED, cursor: 'pointer', fontSize: 13 }}>
+                  {showNewPw ? '🙈' : '👁'}
+                </button>
+              </div>
+            </div>
           </div>
-        ))}
-      </div>
+          <div style={{ marginBottom: 16 }}>
+            <label style={lbl}>Crypto Wallet Address <span style={{ color: MUTED, textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>(optional — can add later)</span></label>
+            <input value={newForm.crypto_address} onChange={e => setNewForm(f => ({ ...f, crypto_address: e.target.value }))} placeholder="0x… or wallet address" style={{ ...inp, fontFamily: 'monospace', fontSize: 12 }} />
+          </div>
+          <button
+            onClick={handleAdd}
+            disabled={saving}
+            style={{
+              background: ORANGE, color: '#fff', border: 'none', borderRadius: 8,
+              padding: '10px 24px', fontSize: 13, fontWeight: 700, cursor: saving ? 'not-allowed' : 'pointer',
+            }}
+          >
+            {saving ? 'Creating…' : 'Create Account'}
+          </button>
+        </div>
+      )}
+
+      {/* ── Accounts List ── */}
+      {loading ? (
+        <div style={{ textAlign: 'center', padding: 60, color: MUTED }}>Loading…</div>
+      ) : accounts.length === 0 ? (
+        <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 12, padding: '48px 20px', textAlign: 'center' }}>
+          <p style={{ fontSize: 32, margin: '0 0 12px' }}>👥</p>
+          <p style={{ color: '#888', fontSize: 14, margin: '0 0 6px', fontWeight: 600 }}>No staff accounts yet</p>
+          <p style={{ color: MUTED, fontSize: 13, margin: 0 }}>Click <strong style={{ color: ORANGE }}>"+ Add Staff Member"</strong> above to create the first login.</p>
+        </div>
+      ) : (
+        <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 12, overflow: 'hidden' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead>
+              <tr style={{ background: '#0a0a0a', borderBottom: '1px solid ' + BORDER }}>
+                {['Name', 'Username', 'Team', 'Crypto Wallet', 'Status', 'Actions'].map((h, i) => (
+                  <th key={h} style={{ padding: '10px 16px', textAlign: i > 3 ? 'center' : 'left', color: MUTED, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, whiteSpace: 'nowrap' }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {accounts.map((acc, i) => {
+                const isConfirm = confirmDel === acc.id
+                const isCopied  = copiedPw === acc.id
+                const isEditing = editId === acc.id
+
+                if (isEditing) {
+                  return (
+                    <tr key={acc.id} style={{ background: ORANGE + '08', borderBottom: '1px solid ' + ORANGE + '33' }}>
+                      <td colSpan={6} style={{ padding: '16px 20px' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 10 }}>
+                          <div>
+                            <label style={lbl}>Name</label>
+                            <input value={editForm.staff_name} onChange={e => setEditForm(f => ({ ...f, staff_name: e.target.value }))} style={inp} />
+                          </div>
+                          <div>
+                            <label style={lbl}>Username</label>
+                            <input value={editForm.username} onChange={e => setEditForm(f => ({ ...f, username: e.target.value.toLowerCase() }))} style={{ ...inp, fontFamily: 'monospace' }} />
+                          </div>
+                          <div>
+                            <label style={lbl}>Team</label>
+                            <select value={editForm.team} onChange={e => setEditForm(f => ({ ...f, team: e.target.value }))} style={sel}>
+                              <option value="Chatting">Chatting</option>
+                              <option value="Marketing">Marketing</option>
+                              <option value="Serbians">Serbians</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10, marginBottom: 12 }}>
+                          <div>
+                            <label style={lbl}>Crypto Wallet</label>
+                            <input value={editForm.crypto_address} onChange={e => setEditForm(f => ({ ...f, crypto_address: e.target.value }))} placeholder="0x…" style={{ ...inp, fontFamily: 'monospace', fontSize: 12 }} />
+                          </div>
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                              <label style={{ ...lbl, marginBottom: 0 }}>New Password <span style={{ color: MUTED, textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>(leave blank to keep)</span></label>
+                              <button
+                                type="button"
+                                onClick={() => { setEditForm(f => ({ ...f, new_password: genPassword() })); setShowEditPw(true) }}
+                                style={{ background: PURPLE + '22', border: '1px solid ' + PURPLE + '44', borderRadius: 5, color: PURPLE, fontSize: 10, fontWeight: 700, padding: '2px 8px', cursor: 'pointer', letterSpacing: 0.3 }}
+                              >
+                                ⚡ Generate
+                              </button>
+                            </div>
+                            <div style={{ position: 'relative' }}>
+                              <input
+                                type={showEditPw ? 'text' : 'password'}
+                                value={editForm.new_password}
+                                onChange={e => setEditForm(f => ({ ...f, new_password: e.target.value }))}
+                                placeholder="new password (optional)"
+                                style={{ ...inp, paddingRight: 38, fontFamily: showEditPw ? 'monospace' : 'inherit' }}
+                              />
+                              <button type="button" onClick={() => setShowEditPw(p => !p)} style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: MUTED, cursor: 'pointer', fontSize: 13 }}>
+                                {showEditPw ? '🙈' : '👁'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <button onClick={handleSaveEdit} disabled={saving} style={{ background: ORANGE, color: '#fff', border: 'none', borderRadius: 7, padding: '8px 20px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+                            {saving ? 'Saving…' : 'Save Changes'}
+                          </button>
+                          <button onClick={() => setEditId(null)} style={{ background: 'transparent', color: MUTED, border: '1px solid ' + BORDER, borderRadius: 7, padding: '8px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                            Cancel
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                }
+
+                return (
+                  <tr key={acc.id} style={{ borderBottom: i < accounts.length - 1 ? '1px solid ' + BORDER : 'none', background: i % 2 === 0 ? 'transparent' : CARD2, opacity: acc.active ? 1 : 0.5, transition: 'opacity 0.2s' }}>
+                    {/* Name */}
+                    <td style={{ padding: '12px 16px', fontWeight: 700, color: '#fff', whiteSpace: 'nowrap' }}>{acc.staff_name}</td>
+
+                    {/* Username */}
+                    <td style={{ padding: '12px 16px' }}>
+                      <code style={{ color: '#aaa', fontSize: 12, background: '#1a1a1a', padding: '2px 8px', borderRadius: 5 }}>@{acc.username}</code>
+                    </td>
+
+                    {/* Team */}
+                    <td style={{ padding: '12px 16px' }}>
+                      {acc.team && (
+                        <span style={{
+                          background: acc.team === 'Chatting' ? BLUE + '22' : acc.team === 'Marketing' ? ORANGE + '22' : GREEN + '22',
+                          color: acc.team === 'Chatting' ? BLUE : acc.team === 'Marketing' ? ORANGE : GREEN,
+                          border: `1px solid ${acc.team === 'Chatting' ? BLUE : acc.team === 'Marketing' ? ORANGE : GREEN}44`,
+                          borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 600,
+                        }}>{acc.team}</span>
+                      )}
+                    </td>
+
+                    {/* Crypto */}
+                    <td style={{ padding: '12px 16px', maxWidth: 220 }}>
+                      {acc.crypto_address ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ color: '#888', fontSize: 11, fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 140 }}>
+                            {acc.crypto_address}
+                          </span>
+                          <button
+                            onClick={() => copyPw(acc.id, acc.crypto_address!)}
+                            style={{
+                              flexShrink: 0, padding: '2px 8px', borderRadius: 5, cursor: 'pointer',
+                              background: isCopied ? GREEN + '20' : '#1e1e1e',
+                              border: '1px solid ' + (isCopied ? GREEN + '55' : BORDER),
+                              color: isCopied ? GREEN : '#666', fontSize: 10, fontWeight: 700, transition: 'all 0.15s',
+                            }}
+                          >
+                            {isCopied ? '✓' : 'Copy'}
+                          </button>
+                        </div>
+                      ) : <span style={{ color: MUTED, fontSize: 12 }}>—</span>}
+                    </td>
+
+                    {/* Active toggle */}
+                    <td style={{ padding: '12px 16px', textAlign: 'center' }}>
+                      <button
+                        onClick={() => handleToggleActive(acc)}
+                        style={{
+                          background: acc.active ? GREEN + '22' : '#1a1a1a',
+                          border: '1px solid ' + (acc.active ? GREEN : BORDER),
+                          borderRadius: 6, color: acc.active ? GREEN : MUTED,
+                          fontSize: 11, fontWeight: 700, padding: '3px 10px', cursor: 'pointer', minWidth: 64,
+                        }}
+                      >
+                        {acc.active ? '✓ Active' : 'Inactive'}
+                      </button>
+                    </td>
+
+                    {/* Actions */}
+                    <td style={{ padding: '12px 16px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
+                        <button
+                          onClick={() => startEdit(acc)}
+                          style={{
+                            background: '#1a1a1a', border: '1px solid ' + BORDER,
+                            borderRadius: 6, color: '#888', fontSize: 11, fontWeight: 600,
+                            padding: '4px 12px', cursor: 'pointer',
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          onClick={() => handleDelete(acc.id)}
+                          style={{
+                            background: isConfirm ? RED + '20' : 'transparent',
+                            border: '1px solid ' + (isConfirm ? RED + '55' : '#2a2a2a'),
+                            borderRadius: 6, color: isConfirm ? RED : '#444',
+                            fontSize: 11, fontWeight: 700, padding: '4px 12px', cursor: 'pointer', transition: 'all 0.15s',
+                          }}
+                        >
+                          {isConfirm ? 'Confirm?' : 'Delete'}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   )
 }
@@ -573,7 +1322,11 @@ export default function StaffPayPage() {
   const refreshKey = useRefreshKey()
   const [records, setRecords] = useState<WeeklyPay[]>([])
   const [loading, setLoading] = useState(true)
-  const [activeTab, setActiveTab] = useState<'summary' | 'import'>('summary')
+  const [activeTab, setActiveTab] = useState<'summary' | 'members' | 'accounts' | 'import'>('summary')
+
+  const now = new Date()
+  const [viewYear,  setViewYear]  = useState(now.getFullYear())
+  const [viewMonth, setViewMonth] = useState(now.getMonth())
 
   const loadData = useCallback(async () => {
     const res  = await fetch('/api/staff-pay')
@@ -589,6 +1342,18 @@ export default function StaffPayPage() {
     return () => window.removeEventListener('staff-pay-refresh', handler)
   }, [loadData])
 
+  function handleMonthChange(y: number, m: number) {
+    setViewYear(y); setViewMonth(m)
+  }
+
+  function handleDelete(id: string) {
+    setRecords(prev => prev.filter(r => r.id !== id))
+  }
+
+  function handleTogglePaid(id: string, paid: boolean) {
+    setRecords(prev => prev.map(r => r.id === id ? { ...r, paid } : r))
+  }
+
   return (
     <div style={{ background: BG, minHeight: '100vh', color: '#fff', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
 
@@ -596,32 +1361,45 @@ export default function StaffPayPage() {
       <div style={{ marginBottom: 24, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}>
         <div>
           <h1 style={{ fontSize: 24, fontWeight: 800, color: '#fff', margin: '0 0 6px' }}>Staff Pay</h1>
-          <p style={{ color: MUTED, fontSize: 14, margin: 0 }}>
-            Weekly pay records, crypto wallets, and staff costs
-          </p>
+          <p style={{ color: MUTED, fontSize: 14, margin: 0 }}>Weekly pay records, crypto wallets, and staff costs</p>
         </div>
-        {/* Tab switcher */}
         <div style={{ display: 'flex', border: '1px solid ' + BORDER, borderRadius: 8, overflow: 'hidden' }}>
-          {(['summary', 'import'] as const).map(t => (
-            <button key={t} onClick={() => setActiveTab(t)} style={{
+          {([
+            { key: 'summary',  label: 'Pay Summary'    },
+            { key: 'members',  label: 'Staff Members'  },
+            { key: 'accounts', label: 'Accounts'        },
+            { key: 'import',   label: 'Import CSV'      },
+          ] as const).map(t => (
+            <button key={t.key} onClick={() => setActiveTab(t.key)} style={{
               padding: '8px 20px', border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 700,
-              background: activeTab === t ? ORANGE : 'transparent',
-              color: activeTab === t ? '#fff' : MUTED,
+              background: activeTab === t.key ? ORANGE : 'transparent',
+              color: activeTab === t.key ? '#fff' : MUTED,
             }}>
-              {t === 'summary' ? 'Pay Summary' : 'Import CSV'}
+              {t.label}
             </button>
           ))}
         </div>
       </div>
 
-      {loading ? (
-        <div style={{ textAlign: 'center', padding: 80, color: MUTED }}>Loading…</div>
-      ) : activeTab === 'import' ? (
+      {activeTab === 'import' ? (
         <ImportSection onImported={() => { loadData(); setActiveTab('summary') }} />
+      ) : activeTab === 'accounts' ? (
+        <StaffAccountsSection />
+      ) : activeTab === 'members' ? (
+        <StaffMembersTab records={records} />
+      ) : loading ? (
+        <div style={{ textAlign: 'center', padding: 80, color: MUTED }}>Loading…</div>
       ) : (
         <>
-          <StaffCostSummary records={records} />
-          <PaySummary records={records} />
+          <StaffCostSummary records={records} viewYear={viewYear} viewMonth={viewMonth} />
+          <PaySummary
+            records={records}
+            viewYear={viewYear}
+            viewMonth={viewMonth}
+            onMonthChange={handleMonthChange}
+            onDelete={handleDelete}
+            onTogglePaid={handleTogglePaid}
+          />
         </>
       )}
     </div>

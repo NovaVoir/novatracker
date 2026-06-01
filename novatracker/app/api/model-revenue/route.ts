@@ -1,19 +1,37 @@
+import { NextRequest } from 'next/server'
 import { getSupabase } from '@/lib/supabase'
-import { startOfMonth, format, getDaysInMonth } from 'date-fns'
+import { startOfMonth, endOfMonth, subMonths, format, getDaysInMonth } from 'date-fns'
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const period = request.nextUrl.searchParams.get('period') ?? 'current'
   const sb = getSupabase()
   const today = new Date()
-  const monthStart = format(startOfMonth(today), 'yyyy-MM-dd')
-  const todayStr = format(today, 'yyyy-MM-dd')
+
+  let dateFrom: string
+  let dateTo: string
+  let dayOfMonth: number
+  let daysInMonth: number
+
+  if (period === 'last_month') {
+    const lastMonth = subMonths(today, 1)
+    dateFrom    = format(startOfMonth(lastMonth), 'yyyy-MM-dd')
+    dateTo      = format(endOfMonth(lastMonth),   'yyyy-MM-dd')
+    daysInMonth = getDaysInMonth(lastMonth)
+    dayOfMonth  = daysInMonth // full completed month
+  } else {
+    dateFrom    = format(startOfMonth(today), 'yyyy-MM-dd')
+    dateTo      = format(today,               'yyyy-MM-dd')
+    dayOfMonth  = today.getDate()
+    daysInMonth = getDaysInMonth(today)
+  }
 
   const allRows: Array<{ model_name: string; platform: string; total_earnings_gross: number }> = []
   for (let p = 0; ; p += 1000) {
     const { data, error } = await sb
       .from('revenue_daily')
       .select('model_name,platform,total_earnings_gross')
-      .gte('date', monthStart)
-      .lte('date', todayStr)
+      .gte('date', dateFrom)
+      .lte('date', dateTo)
       .range(p, p + 999)
     if (error) return Response.json({ error: error.message }, { status: 500 })
     if (!data || data.length === 0) break
@@ -31,9 +49,5 @@ export async function GET() {
     result[m][pl].gross += Number(row.total_earnings_gross) || 0
   }
 
-  return Response.json({
-    data: result,
-    dayOfMonth: today.getDate(),
-    daysInMonth: getDaysInMonth(today),
-  })
+  return Response.json({ data: result, dayOfMonth, daysInMonth })
 }

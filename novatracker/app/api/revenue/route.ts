@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { getSupabase } from '@/lib/supabase'
-import { startOfWeek, endOfWeek, startOfMonth, endOfMonth, format, subDays } from 'date-fns'
+import { startOfWeek, endOfWeek, startOfMonth, endOfMonth, subMonths, format, subDays } from 'date-fns'
 
 export async function GET(request: NextRequest) {
   const sb = getSupabase()
@@ -20,6 +20,10 @@ export async function GET(request: NextRequest) {
   } else if (period === 'week') {
     dateFrom = format(startOfWeek(today, { weekStartsOn: 1 }), 'yyyy-MM-dd')
     dateTo = format(endOfWeek(today, { weekStartsOn: 1 }), 'yyyy-MM-dd')
+  } else if (period === 'last_month') {
+    const lastMonth = subMonths(today, 1)
+    dateFrom = format(startOfMonth(lastMonth), 'yyyy-MM-dd')
+    dateTo = format(endOfMonth(lastMonth), 'yyyy-MM-dd')
   } else {
     dateFrom = format(startOfMonth(today), 'yyyy-MM-dd')
     dateTo = format(endOfMonth(today), 'yyyy-MM-dd')
