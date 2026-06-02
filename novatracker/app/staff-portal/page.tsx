@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 
 // ── Theme ──────────────────────────────────────────────────────────────────────
 const BG     = '#0a0a0a'
@@ -90,6 +90,7 @@ export default function StaffPortalPage() {
   const [submitting, setSubmitting]     = useState(false)
   const [submitResult, setSubmitResult] = useState<{ type: 'success' | 'error'; msg: string } | null>(null)
   const [copiedAddr, setCopiedAddr]     = useState(false)
+  const formRef = useRef<HTMLDivElement>(null)
 
   // Restore session from localStorage
   useEffect(() => {
@@ -154,6 +155,15 @@ export default function StaffPortalPage() {
     setStep('login')
     setUsername(''); setPassword(''); setStaffName(''); setCryptoAddr(''); setTeam('Chatting')
     setDailyLogs([]); setWeeklyPay([])
+  }
+
+  // ── Edit an existing entry ─────────────────────────────────────────────────
+  function editEntry(log: DailyLog) {
+    setLogDate(log.log_date)
+    setHours(log.hours > 0 ? String(log.hours) : '')
+    setRevenue(log.revenue > 0 ? String(log.revenue) : '')
+    setSubmitResult(null)
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   // ── Submit daily log ───────────────────────────────────────────────────────
@@ -447,7 +457,7 @@ export default function StaffPortalPage() {
           })()}
 
           {/* ── Daily Log Form ── */}
-          <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden', marginBottom: 20 }}>
+          <div ref={formRef} style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden', marginBottom: 20 }}>
 
             <div style={{ padding: '16px 20px', borderBottom: `1px solid ${BORDER}`, background: '#0d0d0d' }}>
               <h2 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>Log a Shift</h2>
@@ -601,31 +611,51 @@ export default function StaffPortalPage() {
                 <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Recent Entries</h3>
               </div>
               <div>
-                {dailyLogs.slice(0, 14).map((log, i) => (
-                  <div key={log.id} style={{
-                    padding: '14px 20px',
-                    borderBottom: i < Math.min(dailyLogs.length, 14) - 1 ? `1px solid ${BORDER}` : 'none',
-                    display: 'flex', alignItems: 'flex-start', gap: 14,
-                  }}>
-                    <div style={{ minWidth: 90 }}>
-                      <p style={{ color: '#fff', fontSize: 13, fontWeight: 700, margin: 0 }}>{formatDate(log.log_date)}</p>
+                {dailyLogs.slice(0, 14).map((log, i) => {
+                  const isEditing = logDate === log.log_date
+                  return (
+                    <div key={log.id} style={{
+                      padding: '14px 20px',
+                      borderBottom: i < Math.min(dailyLogs.length, 14) - 1 ? `1px solid ${BORDER}` : 'none',
+                      display: 'flex', alignItems: 'center', gap: 14,
+                      background: isEditing ? `${ORANGE}08` : 'transparent',
+                      transition: 'background 0.15s',
+                    }}>
+                      <div style={{ minWidth: 90 }}>
+                        <p style={{ color: '#fff', fontSize: 13, fontWeight: 700, margin: 0 }}>{formatDate(log.log_date)}</p>
+                        {isEditing && <p style={{ color: ORANGE, fontSize: 10, fontWeight: 700, margin: '2px 0 0', textTransform: 'uppercase', letterSpacing: 0.5 }}>Editing</p>}
+                      </div>
+                      <div style={{ flex: 1, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+                        {log.hours > 0    && <Stat label="Hours"      value={`${log.hours}h`}              color="#aaa"   />}
+                        {log.revenue > 0  && <Stat label="Revenue"    value={fmtG(log.revenue)}             color="#fff"   />}
+                        {log.total_commission > 0 && <Stat label="Commission" value={fmt(log.total_commission)} color={ORANGE} />}
+                        {log.shift_bonus > 0 && <Stat label="Bonus"   value={`+$${log.shift_bonus}`}        color={GREEN}  />}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
+                        <div style={{ textAlign: 'right' }}>
+                          <p style={{ color: GREEN, fontSize: 18, fontWeight: 900, fontFamily: 'monospace', margin: 0, letterSpacing: -0.5 }}>{fmt(log.pay)}</p>
+                          {(log.bonus_750 || log.bonus_1000) && (
+                            <p style={{ color: log.bonus_1000 ? GREEN : '#F59E0B', fontSize: 10, fontWeight: 700, margin: '2px 0 0' }}>
+                              {log.bonus_1000 ? '🎉 $1k+' : '⭐ $750+'}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          onClick={() => editEntry(log)}
+                          style={{
+                            padding: '6px 12px', borderRadius: 7, border: `1px solid ${isEditing ? ORANGE : BORDER}`,
+                            background: isEditing ? `${ORANGE}18` : '#1a1a1a',
+                            color: isEditing ? ORANGE : '#888',
+                            fontSize: 12, fontWeight: 700, cursor: 'pointer', flexShrink: 0,
+                            transition: 'all 0.15s',
+                          }}
+                        >
+                          {isEditing ? 'Editing' : 'Edit'}
+                        </button>
+                      </div>
                     </div>
-                    <div style={{ flex: 1, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                      {log.hours > 0    && <Stat label="Hours"      value={`${log.hours}h`}             color="#aaa"   />}
-                      {log.revenue > 0  && <Stat label="Revenue"    value={fmtG(log.revenue)}            color="#fff"   />}
-                      <Stat label="Commission" value={fmt(log.total_commission)} color={ORANGE} />
-                      {log.shift_bonus > 0 && <Stat label="Bonus"   value={`+$${log.shift_bonus}`}       color={GREEN}  />}
-                    </div>
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <p style={{ color: GREEN, fontSize: 18, fontWeight: 900, fontFamily: 'monospace', margin: 0, letterSpacing: -0.5 }}>{fmt(log.pay)}</p>
-                      {(log.bonus_750 || log.bonus_1000) && (
-                        <p style={{ color: log.bonus_1000 ? GREEN : '#F59E0B', fontSize: 10, fontWeight: 700, margin: '2px 0 0' }}>
-                          {log.bonus_1000 ? '🎉 $1k+' : '⭐ $750+'}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
 
             </div>
