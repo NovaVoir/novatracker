@@ -8,5 +8,5 @@ export async function GET(request: NextRequest) {
   const payload = await verifyToken(token)
   if (!payload) return Response.json({ user: null }, { status: 401 })
 
-  return Response.json({ user: { username: payload.username as string } })
+  return Response.json({ user: { username: payload.username as string, role: payload.role as string ?? 'admin' } })
 }

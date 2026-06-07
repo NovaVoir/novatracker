@@ -5,9 +5,11 @@ export async function POST(request: NextRequest) {
   const { username, password } = await request.json()
 
   const USERS = [
-    { username: 'hamish',  password: 'novatracker2024' },
-    { username: 'Archie',  password: 'novavoir2024' },
-    { username: 'Danelle', password: 'danelle2024' },
+    { username: 'hamish',  password: 'novatracker2024', role: 'admin' },
+    { username: 'Archie',  password: 'novavoir2024',    role: 'admin' },
+    { username: 'Danelle', password: 'danelle2024',     role: 'admin' },
+    { username: 'Bev',     password: 'bev2024',         role: 'swaps' },
+    { username: 'Neil',    password: 'neil2024',        role: 'swaps' },
   ]
 
   // Both username and password are case-insensitive
@@ -19,7 +21,7 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: 'Invalid credentials' }, { status: 401 })
   }
 
-  const token = await signToken({ username, role: 'admin' })
+  const token = await signToken({ username: user.username, role: user.role })
 
   const response = Response.json({ success: true })
   const headers = new Headers(response.headers)

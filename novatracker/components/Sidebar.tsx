@@ -197,13 +197,22 @@ export default function Sidebar() {
   const pathname = usePathname()
   const router = useRouter()
   const [username, setUsername] = useState<string | null>(null)
+  const [role, setRole]         = useState<string>('admin')
 
   useEffect(() => {
     fetch('/api/auth/me')
       .then(r => r.json())
-      .then(d => setUsername(d.user?.username ?? null))
+      .then(d => {
+        setUsername(d.user?.username ?? null)
+        const userRole = d.user?.role ?? 'admin'
+        setRole(userRole)
+        // Swaps staff shouldn't land on the Revenue Dashboard
+        if (userRole === 'swaps' && pathname === '/dashboard') {
+          router.replace('/dashboard/gg-swaps')
+        }
+      })
       .catch(() => {})
-  }, [])
+  }, [pathname, router])
 
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' })
@@ -229,7 +238,20 @@ export default function Sidebar() {
       </div>
 
       <nav style={{ flex: 1, padding: '12px 0', overflowY: 'auto' }}>
-        {navSections.filter(section => !section.allowedUsers || !username || section.allowedUsers.includes(username)).map((section, si) => (
+        {navSections
+          .filter(section => !section.allowedUsers || !username || section.allowedUsers.includes(username))
+          .map(section => ({
+            ...section,
+            // For swaps-role users, only show the two swap tabs
+            items: role === 'swaps'
+              ? section.items.filter(item =>
+                  item.href === '/dashboard/gg-swaps' ||
+                  item.href === '/dashboard/gg-swap-score'
+                )
+              : section.items,
+          }))
+          .filter(section => section.items.length > 0)
+          .map((section, si, arr) => (
           <div key={si}>
             {section.heading && (() => {
               const color = SECTION_COLORS[section.heading] ?? '#666'
@@ -281,7 +303,7 @@ export default function Sidebar() {
                 </Link>
               )
             })}
-            {si < navSections.length - 1 && (
+            {si < arr.length - 1 && (
               <div style={{ margin: '8px 20px', borderTop: '1px solid #1a1a1a' }} />
             )}
           </div>
