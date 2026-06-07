@@ -1,0 +1,484 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+
+// ── Theme ──────────────────────────────────────────────────────────────────────
+const BG     = '#0a0a0a'
+const CARD   = '#111111'
+const BLUE   = '#3B82F6'
+const GREEN  = '#22C55E'
+const ORANGE = '#F97316'
+const RED    = '#EF4444'
+const YELLOW = '#F59E0B'
+const MUTED  = '#555'
+
+// ── Types ──────────────────────────────────────────────────────────────────────
+interface SwapRow {
+  id: number
+  tracking_link: string
+  model: string | null
+  partner_or_provider: string | null
+  subs_received: number
+  subs_agreed_receive: number
+  earnings: number
+  fans_who_spent: number
+  start_date: string | null
+  speed: number // injected after fetch
+}
+
+interface SwapScore {
+  spenders:   number  // 0–30  fans who spent — top signal for swap quality
+  speed:      number  // 0–25  subs/day delivery pace
+  quality:    number  // 0–25  earnings per sub ($/sub)
+  completion: number  // 0–20  % of agreed subs delivered
+  total:      number  // 0–100
+}
+
+// ── Scoring ────────────────────────────────────────────────────────────────────
+function calcScore(row: SwapRow): SwapScore {
+  const subs      = row.subs_received    ?? 0
+  const target    = row.subs_agreed_receive ?? 0
+  const earnings  = row.earnings         ?? 0
+  const spenders  = row.fans_who_spent   ?? 0
+  const speed     = row.speed            ?? 0
+
+  // 1. Spenders (0–30) — 15 spenders = max, scales linearly
+  const spendersScore = Math.min(30, spenders * 2)
+
+  // 2. Speed (0–25) — 20 subs/day = max
+  const speedScore = Math.min(25, (speed / 20) * 25)
+
+  // 3. Spend Quality (0–25) — $5 earnings/sub = max
+  const qualityScore = subs > 0 ? Math.min(25, (earnings / subs / 5) * 25) : 0
+
+  // 4. Completion (0–20)
+  const completionScore = target > 0
+    ? Math.min(20, (subs / target) * 20)
+    : subs > 0 ? 10 : 5
+
+  const total = Math.round(spendersScore + speedScore + qualityScore + completionScore)
+
+  return {
+    spenders:   Math.round(spendersScore),
+    speed:      Math.round(speedScore),
+    quality:    Math.round(qualityScore),
+    completion: Math.round(completionScore),
+    total,
+  }
+}
+
+function scoreColor(score: number) {
+  if (score >= 80) return GREEN
+  if (score >= 60) return YELLOW
+  if (score >= 40) return ORANGE
+  return RED
+}
+function scoreLabel(score: number) {
+  if (score >= 80) return 'Excellent'
+  if (score >= 60) return 'Good'
+  if (score >= 40) return 'Average'
+  return 'Poor'
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────────────
+const fmt2 = (n: number) => '$' + (n || 0).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+
+// ── ScoreRing ──────────────────────────────────────────────────────────────────
+function ScoreRing({ score, size = 64 }: { score: number; size?: number }) {
+  const color = scoreColor(score)
+  const r     = (size - 8) / 2
+  const circ  = 2 * Math.PI * r
+  const dash  = (score / 100) * circ
+  return (
+    <svg width={size} height={size} style={{ flexShrink: 0 }}>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#222" strokeWidth={6} />
+      <circle
+        cx={size / 2} cy={size / 2} r={r}
+        fill="none" stroke={color} strokeWidth={6}
+        strokeDasharray={`${dash} ${circ - dash}`}
+        strokeDashoffset={circ / 4}
+        strokeLinecap="round"
+        style={{ transition: 'stroke-dasharray 0.6s ease' }}
+      />
+      <text
+        x={size / 2} y={size / 2 + 1}
+        textAnchor="middle" dominantBaseline="middle"
+        fill={color} fontSize={size < 60 ? 13 : 16} fontWeight={800} fontFamily="monospace"
+      >
+        {score}
+      </text>
+    </svg>
+  )
+}
+
+// ── MiniBar ────────────────────────────────────────────────────────────────────
+function MiniBar({ label, value, max, color }: { label: string; value: number; max: number; color: string }) {
+  const pct = Math.min(100, (value / max) * 100)
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <span style={{ color: MUTED, fontSize: 10, width: 76, flexShrink: 0 }}>{label}</span>
+      <div style={{ flex: 1, background: '#1a1a1a', borderRadius: 999, height: 5, overflow: 'hidden' }}>
+        <div style={{ width: `${pct}%`, height: '100%', background: color, borderRadius: 999, transition: 'width 0.4s ease' }} />
+      </div>
+      <span style={{ color: '#666', fontSize: 10, width: 22, textAlign: 'right', flexShrink: 0 }}>{value}</span>
+    </div>
+  )
+}
+
+// ── StatBox ────────────────────────────────────────────────────────────────────
+function StatBox({ label, value, color }: { label: string; value: string; color: string }) {
+  return (
+    <div style={{ textAlign: 'center' }}>
+      <div style={{ color: MUTED, fontSize: 10, marginBottom: 2, textTransform: 'uppercase', letterSpacing: 0.4 }}>{label}</div>
+      <div style={{ color, fontSize: 14, fontWeight: 700, fontFamily: 'monospace' }}>{value}</div>
+    </div>
+  )
+}
+
+// ── Types ──────────────────────────────────────────────────────────────────────
+type SortKey  = 'total' | 'spenders' | 'speed' | 'quality' | 'completion'
+type ViewMode = 'partners' | 'models'
+
+// ── Page ───────────────────────────────────────────────────────────────────────
+export default function SwapScorePage() {
+  const [rows, setRows]               = useState<SwapRow[]>([])
+  const [loading, setLoading]         = useState(true)
+  const [modelFilter, setModelFilter] = useState('All')
+  const [sortBy, setSortBy]           = useState<SortKey>('total')
+  const [viewMode, setViewMode]       = useState<ViewMode>('partners')
+
+  useEffect(() => {
+    fetch('/api/assigned-links?type=swap')
+      .then(r => r.json())
+      .then(d => {
+        const withSpeed: SwapRow[] = (d.rows ?? []).map((r: SwapRow) => ({
+          ...r,
+          speed: r.start_date
+            ? r.subs_received / Math.max(1, Math.floor((Date.now() - new Date(r.start_date).getTime()) / 86_400_000))
+            : 0,
+        }))
+        setRows(withSpeed)
+        setLoading(false)
+      })
+      .catch(() => setLoading(false))
+  }, [])
+
+  // ── Derived data ─────────────────────────────────────────────────────────────
+  const usedModels = ['All', ...Array.from(new Set(rows.map(r => r.model).filter(Boolean) as string[]))]
+  const filtered   = rows.filter(r => modelFilter === 'All' || r.model === modelFilter)
+
+  const scored = filtered
+    .map(row => ({ row, s: calcScore(row) }))
+    .sort((a, b) => b.s[sortBy] - a.s[sortBy])
+
+  const avgScore      = scored.length ? Math.round(scored.reduce((acc, x) => acc + x.s.total, 0) / scored.length) : 0
+  const topScore      = scored[0]?.s.total ?? 0
+  const totalSpenders = rows.reduce((acc, r) => acc + (r.fans_who_spent ?? 0), 0)
+  const totalEarnings = rows.reduce((acc, r) => acc + (r.earnings ?? 0), 0)
+
+  // ── Model aggregation ─────────────────────────────────────────────────────────
+  const modelMap: Record<string, {
+    subs: number; spenders: number; earnings: number
+    speedSum: number; scoreSum: number; count: number
+  }> = {}
+  rows.forEach(r => {
+    const m = r.model ?? 'Unknown'
+    if (!modelMap[m]) modelMap[m] = { subs: 0, spenders: 0, earnings: 0, speedSum: 0, scoreSum: 0, count: 0 }
+    modelMap[m].subs      += r.subs_received    ?? 0
+    modelMap[m].spenders  += r.fans_who_spent   ?? 0
+    modelMap[m].earnings  += r.earnings         ?? 0
+    modelMap[m].speedSum  += r.speed            ?? 0
+    modelMap[m].scoreSum  += calcScore(r).total
+    modelMap[m].count     += 1
+  })
+  const modelSummaries = Object.entries(modelMap)
+    .map(([model, d]) => ({
+      model,
+      subs:      d.subs,
+      spenders:  d.spenders,
+      earnings:  d.earnings,
+      avgSpeed:  d.count > 0 ? d.speedSum / d.count : 0,
+      avgScore:  d.count > 0 ? Math.round(d.scoreSum / d.count) : 0,
+      count:     d.count,
+    }))
+    .sort((a, b) => b.avgScore - a.avgScore)
+
+  // ── Render ────────────────────────────────────────────────────────────────────
+  return (
+    <div style={{ minHeight: '100vh', background: BG, color: '#fff', fontFamily: 'system-ui, sans-serif' }}>
+
+      {/* ── Header ── */}
+      <div style={{ padding: '32px 32px 0' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 6, flexWrap: 'wrap' }}>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 26, fontWeight: 800, letterSpacing: -0.5 }}>Swap Score</h1>
+            <p style={{ color: MUTED, fontSize: 13, margin: '4px 0 0' }}>Quality rating for every GG Swap — ranked by partner performance</p>
+          </div>
+
+          {/* View toggle */}
+          <div style={{ marginLeft: 'auto', display: 'flex', border: `1px solid ${BLUE}44`, borderRadius: 8, overflow: 'hidden' }}>
+            {(['partners', 'models'] as const).map(v => (
+              <button key={v} onClick={() => setViewMode(v)} style={{
+                padding: '7px 18px', border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 700,
+                background: viewMode === v ? BLUE : 'transparent',
+                color:      viewMode === v ? '#fff' : BLUE,
+                transition: 'all 0.15s',
+              }}>
+                {v === 'partners' ? '🔗 By Partner' : '👤 By Model'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Hero stat chips */}
+        {!loading && rows.length > 0 && (
+          <div style={{ display: 'flex', gap: 14, marginTop: 22, marginBottom: 8, flexWrap: 'wrap' }}>
+            {[
+              { label: 'Swaps Rated',     value: String(rows.length),         color: BLUE               },
+              { label: 'Average Score',   value: avgScore + '/100',            color: scoreColor(avgScore) },
+              { label: 'Top Score',       value: topScore + '/100',            color: scoreColor(topScore) },
+              { label: 'Total Spenders',  value: String(totalSpenders),        color: GREEN              },
+              { label: 'Total Earned',    value: fmt2(totalEarnings),          color: GREEN              },
+            ].map(chip => (
+              <div key={chip.label} style={{ background: CARD, border: '1px solid #1e1e1e', borderRadius: 12, padding: '14px 20px', minWidth: 120 }}>
+                <div style={{ color: MUTED, fontSize: 11, marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 }}>{chip.label}</div>
+                <div style={{ color: chip.color, fontSize: 20, fontWeight: 800, fontFamily: 'monospace' }}>{chip.value}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── Filters + sort (partner view only) ── */}
+      {viewMode === 'partners' && (
+        <div style={{ padding: '20px 32px 0', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          {/* Model pills */}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {usedModels.map(m => (
+              <button key={m} onClick={() => setModelFilter(m)} style={{
+                padding: '5px 14px', borderRadius: 999, fontSize: 12, fontWeight: 600, border: 'none', cursor: 'pointer',
+                background: modelFilter === m ? BLUE : '#1a1a1a',
+                color:      modelFilter === m ? '#fff' : '#666',
+                transition: 'all 0.15s',
+              }}>{m}</button>
+            ))}
+          </div>
+
+          {/* Sort */}
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ color: MUTED, fontSize: 12 }}>Sort by</span>
+            <select
+              value={sortBy}
+              onChange={e => setSortBy(e.target.value as SortKey)}
+              style={{ background: '#1a1a1a', border: '1px solid #333', color: '#ccc', borderRadius: 8, padding: '5px 10px', fontSize: 12, cursor: 'pointer', outline: 'none' }}
+            >
+              <option value="total">Overall Score</option>
+              <option value="spenders">Spenders</option>
+              <option value="speed">Speed</option>
+              <option value="quality">Spend Quality</option>
+              <option value="completion">Completion</option>
+            </select>
+          </div>
+        </div>
+      )}
+
+      {/* ── Scoring key ── */}
+      <div style={{ padding: '14px 32px 0' }}>
+        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+          {[
+            { label: 'Spenders',      max: 30, desc: 'Fans who made a purchase' },
+            { label: 'Speed',         max: 25, desc: 'Subs received per day' },
+            { label: 'Spend Quality', max: 25, desc: 'Earnings per sub ($/sub)' },
+            { label: 'Completion',    max: 20, desc: '% of agreed subs delivered' },
+          ].map(f => (
+            <div key={f.label} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ background: '#1a1a1a', borderRadius: 6, padding: '2px 8px', fontSize: 10, color: '#888', fontWeight: 700 }}>{f.label} /{f.max}</span>
+              <span style={{ color: '#3a3a3a', fontSize: 10 }}>{f.desc}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ── Content ── */}
+      <div style={{ padding: '20px 32px 60px' }}>
+
+        {loading && (
+          <div style={{ color: MUTED, padding: '80px 0', textAlign: 'center', fontSize: 14 }}>Loading swap scores…</div>
+        )}
+
+        {!loading && rows.length === 0 && (
+          <div style={{ color: MUTED, padding: '80px 0', textAlign: 'center', fontSize: 14 }}>
+            No GG Swaps found. Assign tracking links to GG Swaps first.
+          </div>
+        )}
+
+        {/* ── By Model view ── */}
+        {!loading && rows.length > 0 && viewMode === 'models' && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 16 }}>
+            {modelSummaries.map((m, idx) => {
+              const col   = scoreColor(m.avgScore)
+              const lbl   = scoreLabel(m.avgScore)
+              return (
+                <div key={m.model} style={{
+                  background: CARD,
+                  border: `1px solid ${idx === 0 ? col + '55' : '#1e1e1e'}`,
+                  borderRadius: 14,
+                  overflow: 'hidden',
+                }}>
+                  {/* Card header */}
+                  <div style={{
+                    padding: '18px 20px',
+                    borderBottom: '1px solid #1e1e1e',
+                    background: idx === 0 ? col + '08' : 'transparent',
+                    display: 'flex', alignItems: 'center', gap: 14,
+                  }}>
+                    {/* Rank */}
+                    <div style={{
+                      width: 32, height: 32, borderRadius: '50%', flexShrink: 0,
+                      background: idx === 0 ? BLUE + '22' : '#1a1a1a',
+                      border: `1px solid ${idx === 0 ? BLUE : '#333'}`,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      color: idx === 0 ? BLUE : MUTED, fontSize: 12, fontWeight: 800,
+                    }}>#{idx + 1}</div>
+
+                    <ScoreRing score={m.avgScore} size={54} />
+
+                    <div>
+                      <div style={{ color: '#fff', fontSize: 17, fontWeight: 800, marginBottom: 4 }}>{m.model}</div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <span style={{ background: col + '22', color: col, borderRadius: 6, padding: '1px 7px', fontSize: 10, fontWeight: 700 }}>{lbl}</span>
+                        <span style={{ background: '#1a1a1a', color: '#666', borderRadius: 6, padding: '1px 7px', fontSize: 10, fontWeight: 600 }}>{m.count} partner{m.count !== 1 ? 's' : ''}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Stats grid */}
+                  <div style={{ padding: '16px 20px', display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+                    {[
+                      { label: 'Avg Score',   value: m.avgScore + '/100', color: col   },
+                      { label: 'Total Subs',  value: m.subs.toLocaleString(), color: '#fff' },
+                      { label: 'Spenders',    value: String(m.spenders),   color: m.spenders > 0 ? GREEN : MUTED },
+                      { label: 'Earned',      value: fmt2(m.earnings),     color: m.earnings > 0 ? GREEN : MUTED },
+                      { label: 'Avg Speed',   value: m.avgSpeed.toFixed(1) + '/d', color: '#aaa' },
+                      { label: 'Partners',    value: String(m.count),      color: BLUE  },
+                    ].map(s => (
+                      <div key={s.label} style={{ background: '#0d0d0d', borderRadius: 8, padding: '8px 10px', textAlign: 'center' }}>
+                        <div style={{ color: MUTED, fontSize: 9, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 3 }}>{s.label}</div>
+                        <div style={{ color: s.color, fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>{s.value}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {/* ── By Partner view ── */}
+        {!loading && rows.length > 0 && viewMode === 'partners' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {scored.map(({ row, s }, idx) => {
+              const col         = scoreColor(s.total)
+              const lbl         = scoreLabel(s.total)
+              const partnerName = row.partner_or_provider || row.tracking_link
+              const pct         = (row.subs_agreed_receive ?? 0) > 0
+                ? Math.min(100, Math.round((row.subs_received / row.subs_agreed_receive) * 100))
+                : null
+              const epsub = (row.subs_received ?? 0) > 0
+                ? (row.earnings ?? 0) / row.subs_received
+                : 0
+
+              return (
+                <div key={row.id} style={{
+                  background: CARD,
+                  border: `1px solid ${idx === 0 ? col + '44' : '#1e1e1e'}`,
+                  borderRadius: 14,
+                  padding: '20px 24px',
+                  display: 'flex',
+                  gap: 24,
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                }}>
+                  {/* Rank bubble */}
+                  <div style={{
+                    width: 36, height: 36, borderRadius: '50%', flexShrink: 0,
+                    background: idx === 0 ? BLUE + '22' : idx < 3 ? '#ffffff0a' : '#0d0d0d',
+                    border: `1px solid ${idx === 0 ? BLUE : idx < 3 ? '#333' : '#1a1a1a'}`,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    color: idx === 0 ? BLUE : MUTED, fontSize: 13, fontWeight: 800,
+                  }}>
+                    #{idx + 1}
+                  </div>
+
+                  {/* Score ring */}
+                  <ScoreRing score={s.total} size={64} />
+
+                  {/* Partner name + labels */}
+                  <div style={{ minWidth: 160 }}>
+                    <div style={{ color: '#ddd', fontSize: 14, fontWeight: 600, marginBottom: 4, wordBreak: 'break-all', lineHeight: 1.3 }}>
+                      {partnerName.length > 42 ? partnerName.slice(0, 42) + '…' : partnerName}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      {row.model && (
+                        <span style={{ background: BLUE + '22', color: BLUE, borderRadius: 6, padding: '1px 7px', fontSize: 10, fontWeight: 700 }}>
+                          {row.model}
+                        </span>
+                      )}
+                      <span style={{ background: col + '22', color: col, borderRadius: 6, padding: '1px 7px', fontSize: 10, fontWeight: 700 }}>
+                        {lbl}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Breakdown bars */}
+                  <div style={{ flex: 1, minWidth: 200, display: 'flex', flexDirection: 'column', gap: 7 }}>
+                    <MiniBar label="Spenders"      value={s.spenders}   max={30} color={scoreColor(Math.round((s.spenders   / 30) * 100))} />
+                    <MiniBar label="Speed"         value={s.speed}      max={25} color={scoreColor(Math.round((s.speed      / 25) * 100))} />
+                    <MiniBar label="Spend Quality" value={s.quality}    max={25} color={scoreColor(Math.round((s.quality    / 25) * 100))} />
+                    <MiniBar label="Completion"    value={s.completion} max={20} color={scoreColor(Math.round((s.completion / 20) * 100))} />
+                  </div>
+
+                  {/* Key stat boxes */}
+                  <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', flexShrink: 0 }}>
+                    <StatBox
+                      label="Subs"
+                      value={pct !== null ? `${row.subs_received} / ${row.subs_agreed_receive}` : String(row.subs_received ?? 0)}
+                      color="#fff"
+                    />
+                    {pct !== null && (
+                      <StatBox
+                        label="Progress"
+                        value={pct + '%'}
+                        color={pct >= 100 ? GREEN : pct >= 50 ? YELLOW : RED}
+                      />
+                    )}
+                    <StatBox
+                      label="Spenders"
+                      value={String(row.fans_who_spent ?? 0)}
+                      color={(row.fans_who_spent ?? 0) > 0 ? GREEN : MUTED}
+                    />
+                    <StatBox
+                      label="Earnings"
+                      value={(row.earnings ?? 0) > 0 ? fmt2(row.earnings) : '—'}
+                      color={(row.earnings ?? 0) > 0 ? GREEN : MUTED}
+                    />
+                    <StatBox
+                      label="$/Sub"
+                      value={epsub > 0 ? fmt2(epsub) : '—'}
+                      color={epsub >= 5 ? GREEN : epsub > 0 ? YELLOW : MUTED}
+                    />
+                    <StatBox
+                      label="Speed /day"
+                      value={(row.speed ?? 0).toFixed(1)}
+                      color="#aaa"
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
