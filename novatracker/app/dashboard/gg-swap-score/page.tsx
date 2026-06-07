@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 // ── Theme ──────────────────────────────────────────────────────────────────────
 const BG     = '#0a0a0a'
@@ -34,24 +34,54 @@ interface SwapScore {
   total:      number  // 0–100
 }
 
+// ── Benchmarks ─────────────────────────────────────────────────────────────────
+// Scores are relative to the 95th-percentile of your actual swap data so that
+// your best-performing swaps score near the top regardless of absolute numbers.
+// Completion stays absolute (100% of agreed subs = full 20 pts) since that is
+// a clear contractual standard.
+
+interface Benchmarks {
+  spenders: number  // p95 of fans_who_spent across all swaps
+  speed:    number  // p95 of subs/day
+  epsub:    number  // p95 of earnings per sub
+}
+
+function p95(values: number[]): number {
+  const pos = values.filter(n => n > 0).sort((a, b) => a - b)
+  if (pos.length === 0) return 1
+  const idx = Math.ceil(pos.length * 0.95) - 1
+  return pos[Math.max(0, Math.min(idx, pos.length - 1))]
+}
+
+function buildBenchmarks(rows: SwapRow[]): Benchmarks {
+  return {
+    spenders: Math.max(1, p95(rows.map(r => r.fans_who_spent ?? 0))),
+    speed:    Math.max(0.1, p95(rows.map(r => r.speed ?? 0))),
+    epsub:    Math.max(0.01, p95(rows.map(r =>
+      (r.subs_received ?? 0) > 0 ? (r.earnings ?? 0) / r.subs_received : 0
+    ))),
+  }
+}
+
 // ── Scoring ────────────────────────────────────────────────────────────────────
-function calcScore(row: SwapRow): SwapScore {
-  const subs      = row.subs_received    ?? 0
-  const target    = row.subs_agreed_receive ?? 0
-  const earnings  = row.earnings         ?? 0
-  const spenders  = row.fans_who_spent   ?? 0
-  const speed     = row.speed            ?? 0
+function calcScore(row: SwapRow, bm: Benchmarks): SwapScore {
+  const subs     = row.subs_received      ?? 0
+  const target   = row.subs_agreed_receive ?? 0
+  const earnings = row.earnings           ?? 0
+  const spenders = row.fans_who_spent     ?? 0
+  const speed    = row.speed              ?? 0
 
-  // 1. Spenders (0–30) — 15 spenders = max, scales linearly
-  const spendersScore = Math.min(30, spenders * 2)
+  // 1. Spenders (0–30) — relative to best seen in your data
+  const spendersScore = Math.min(30, (spenders / bm.spenders) * 30)
 
-  // 2. Speed (0–25) — 20 subs/day = max
-  const speedScore = Math.min(25, (speed / 20) * 25)
+  // 2. Speed (0–25) — relative to fastest delivery seen
+  const speedScore = Math.min(25, (speed / bm.speed) * 25)
 
-  // 3. Spend Quality (0–25) — $5 earnings/sub = max
-  const qualityScore = subs > 0 ? Math.min(25, (earnings / subs / 5) * 25) : 0
+  // 3. Spend Quality (0–25) — relative to highest $/sub seen
+  const epsub = subs > 0 ? earnings / subs : 0
+  const qualityScore = Math.min(25, (epsub / bm.epsub) * 25)
 
-  // 4. Completion (0–20)
+  // 4. Completion (0–20) — kept absolute: 100% of agreed deal = full marks
   const completionScore = target > 0
     ? Math.min(20, (subs / target) * 20)
     : subs > 0 ? 10 : 5
@@ -164,11 +194,15 @@ export default function SwapScorePage() {
   }, [])
 
   // ── Derived data ─────────────────────────────────────────────────────────────
+  // Build benchmarks from ALL rows (not just filtered) so the reference point
+  // never shifts when you switch the model filter.
+  const benchmarks = useMemo(() => buildBenchmarks(rows), [rows])
+
   const usedModels = ['All', ...Array.from(new Set(rows.map(r => r.model).filter(Boolean) as string[]))]
   const filtered   = rows.filter(r => modelFilter === 'All' || r.model === modelFilter)
 
   const scored = filtered
-    .map(row => ({ row, s: calcScore(row) }))
+    .map(row => ({ row, s: calcScore(row, benchmarks) }))
     .sort((a, b) => b.s[sortBy] - a.s[sortBy])
 
   const avgScore      = scored.length ? Math.round(scored.reduce((acc, x) => acc + x.s.total, 0) / scored.length) : 0
@@ -188,7 +222,7 @@ export default function SwapScorePage() {
     modelMap[m].spenders  += r.fans_who_spent   ?? 0
     modelMap[m].earnings  += r.earnings         ?? 0
     modelMap[m].speedSum  += r.speed            ?? 0
-    modelMap[m].scoreSum  += calcScore(r).total
+    modelMap[m].scoreSum  += calcScore(r, benchmarks).total
     modelMap[m].count     += 1
   })
   const modelSummaries = Object.entries(modelMap)
@@ -282,22 +316,26 @@ export default function SwapScorePage() {
         </div>
       )}
 
-      {/* ── Scoring key ── */}
-      <div style={{ padding: '14px 32px 0' }}>
-        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-          {[
-            { label: 'Spenders',      max: 30, desc: 'Fans who made a purchase' },
-            { label: 'Speed',         max: 25, desc: 'Subs received per day' },
-            { label: 'Spend Quality', max: 25, desc: 'Earnings per sub ($/sub)' },
-            { label: 'Completion',    max: 20, desc: '% of agreed subs delivered' },
-          ].map(f => (
-            <div key={f.label} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ background: '#1a1a1a', borderRadius: 6, padding: '2px 8px', fontSize: 10, color: '#888', fontWeight: 700 }}>{f.label} /{f.max}</span>
-              <span style={{ color: '#3a3a3a', fontSize: 10 }}>{f.desc}</span>
-            </div>
-          ))}
+      {/* ── Scoring key + live benchmarks ── */}
+      {!loading && rows.length > 0 && (
+        <div style={{ padding: '14px 32px 0' }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ color: '#3a3a3a', fontSize: 10, marginRight: 2 }}>Scored relative to your best results —</span>
+            {[
+              { label: 'Spenders',      max: 30, benchmark: benchmarks.spenders.toFixed(0) + ' fans',   desc: 'fans who spent' },
+              { label: 'Speed',         max: 25, benchmark: benchmarks.speed.toFixed(1)    + ' subs/d',  desc: 'delivery pace' },
+              { label: 'Spend Quality', max: 25, benchmark: '$' + benchmarks.epsub.toFixed(2) + '/sub',  desc: 'earnings per sub' },
+              { label: 'Completion',    max: 20, benchmark: '100%',                                       desc: '% of agreed subs' },
+            ].map(f => (
+              <div key={f.label} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span style={{ background: '#1a1a1a', borderRadius: 6, padding: '2px 8px', fontSize: 10, color: '#888', fontWeight: 700 }}>{f.label} /{f.max}</span>
+                <span style={{ color: BLUE, fontSize: 10, fontFamily: 'monospace', fontWeight: 600 }}>{f.benchmark}</span>
+                <span style={{ color: '#333', fontSize: 10 }}>{f.desc}</span>
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* ── Content ── */}
       <div style={{ padding: '20px 32px 60px' }}>
