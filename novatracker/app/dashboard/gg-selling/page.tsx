@@ -80,20 +80,27 @@ function calcExpectedCompletion(deal: Deal): {
     return { dateLabel: '—', daysLeft: null, status: 'no-data' }
   }
 
-  const start  = new Date(deal.start_date + 'T00:00:00')
-  const today  = new Date(); today.setHours(0, 0, 0, 0)
+  // Use only the YYYY-MM-DD part to avoid timezone/format issues
+  const start = new Date(deal.start_date.slice(0, 10) + 'T00:00:00')
+  if (isNaN(start.getTime())) return { dateLabel: '—', daysLeft: null, status: 'no-data' }
+
+  const today = new Date(); today.setHours(0, 0, 0, 0)
 
   // Days elapsed since start (minimum 1 to avoid division by zero)
   const daysElapsed = Math.max(1, Math.floor((today.getTime() - start.getTime()) / 86400000))
   const dailyRate   = deal.subs_delivered / daysElapsed
 
-  if (dailyRate <= 0) return { dateLabel: '—', daysLeft: null, status: 'no-data' }
+  if (!dailyRate || dailyRate <= 0) return { dateLabel: '—', daysLeft: null, status: 'no-data' }
 
   const remaining = deal.deal_amount - deal.subs_delivered
   const daysLeft  = Math.ceil(remaining / dailyRate)
 
+  // Guard against NaN/Infinity before touching a Date object
+  if (!isFinite(daysLeft) || daysLeft < 0) return { dateLabel: '—', daysLeft: null, status: 'no-data' }
+
   const estDate = new Date(today)
   estDate.setDate(today.getDate() + daysLeft)
+  if (isNaN(estDate.getTime())) return { dateLabel: '—', daysLeft: null, status: 'no-data' }
 
   const dateLabel = fmtDate(estDate.toISOString().slice(0, 10))
   const status: EstStatus = daysLeft <= 7 ? 'soon' : daysLeft <= 21 ? 'normal' : 'long'
