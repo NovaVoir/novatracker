@@ -177,8 +177,7 @@ function rebookTier(score: number): 'strong' | 'weak' | 'new' {
 }
 
 // ── Types ──────────────────────────────────────────────────────────────────────
-type SortKey  = 'total' | 'spenders' | 'speed' | 'quality' | 'completion'
-type ViewMode = 'partners' | 'models'
+type SortKey = 'total' | 'spenders' | 'speed' | 'quality' | 'completion'
 
 // ── Page ───────────────────────────────────────────────────────────────────────
 export default function SwapScorePage() {
@@ -186,7 +185,6 @@ export default function SwapScorePage() {
   const [loading, setLoading]         = useState(true)
   const [modelFilter, setModelFilter] = useState('All')
   const [sortBy, setSortBy]           = useState<SortKey>('total')
-  const [viewMode, setViewMode]       = useState<ViewMode>('partners')
   const [recModel, setRecModel]       = useState('')  // recommendation panel model tab
 
   useEffect(() => {
@@ -222,33 +220,6 @@ export default function SwapScorePage() {
   const totalSpenders = rows.reduce((acc, r) => acc + (r.fans_who_spent ?? 0), 0)
   const totalEarnings = rows.reduce((acc, r) => acc + (r.earnings ?? 0), 0)
 
-  // ── Model aggregation ─────────────────────────────────────────────────────────
-  const modelMap: Record<string, {
-    subs: number; spenders: number; earnings: number
-    speedSum: number; scoreSum: number; count: number
-  }> = {}
-  rows.forEach(r => {
-    const m = r.model ?? 'Unknown'
-    if (!modelMap[m]) modelMap[m] = { subs: 0, spenders: 0, earnings: 0, speedSum: 0, scoreSum: 0, count: 0 }
-    modelMap[m].subs      += r.subs_received    ?? 0
-    modelMap[m].spenders  += r.fans_who_spent   ?? 0
-    modelMap[m].earnings  += r.earnings         ?? 0
-    modelMap[m].speedSum  += r.speed            ?? 0
-    modelMap[m].scoreSum  += calcScore(r, benchmarks).total
-    modelMap[m].count     += 1
-  })
-  const modelSummaries = Object.entries(modelMap)
-    .map(([model, d]) => ({
-      model,
-      subs:      d.subs,
-      spenders:  d.spenders,
-      earnings:  d.earnings,
-      avgSpeed:  d.count > 0 ? d.speedSum / d.count : 0,
-      avgScore:  d.count > 0 ? Math.round(d.scoreSum / d.count) : 0,
-      count:     d.count,
-    }))
-    .sort((a, b) => b.avgScore - a.avgScore)
-
   // ── Recommendation panel data ─────────────────────────────────────────────────
   const modelNames = Array.from(new Set(rows.map(r => r.model).filter(Boolean) as string[])).sort()
 
@@ -272,25 +243,9 @@ export default function SwapScorePage() {
 
       {/* ── Header ── */}
       <div style={{ padding: '32px 32px 0' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 6, flexWrap: 'wrap' }}>
-          <div>
-            <h1 style={{ margin: 0, fontSize: 26, fontWeight: 800, letterSpacing: -0.5 }}>Swap Score</h1>
-            <p style={{ color: MUTED, fontSize: 13, margin: '4px 0 0' }}>Quality rating for every GG Swap — ranked by partner performance</p>
-          </div>
-
-          {/* View toggle */}
-          <div style={{ marginLeft: 'auto', display: 'flex', border: `1px solid ${BLUE}44`, borderRadius: 8, overflow: 'hidden' }}>
-            {(['partners', 'models'] as const).map(v => (
-              <button key={v} onClick={() => setViewMode(v)} style={{
-                padding: '7px 18px', border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 700,
-                background: viewMode === v ? BLUE : 'transparent',
-                color:      viewMode === v ? '#fff' : BLUE,
-                transition: 'all 0.15s',
-              }}>
-                {v === 'partners' ? '🔗 By Partner' : '👤 By Model'}
-              </button>
-            ))}
-          </div>
+        <div style={{ marginBottom: 6 }}>
+          <h1 style={{ margin: 0, fontSize: 26, fontWeight: 800, letterSpacing: -0.5 }}>Swap Score</h1>
+          <p style={{ color: MUTED, fontSize: 13, margin: '4px 0 0' }}>Quality rating for every GG Swap — ranked by partner performance</p>
         </div>
 
         {/* Hero stat chips */}
@@ -467,38 +422,36 @@ export default function SwapScorePage() {
         </div>
       )}
 
-      {/* ── Filters + sort (partner view only) ── */}
-      {viewMode === 'partners' && (
-        <div style={{ padding: '20px 32px 0', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-          {/* Model pills */}
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {usedModels.map(m => (
-              <button key={m} onClick={() => setModelFilter(m)} style={{
-                padding: '5px 14px', borderRadius: 999, fontSize: 12, fontWeight: 600, border: 'none', cursor: 'pointer',
-                background: modelFilter === m ? BLUE : '#1a1a1a',
-                color:      modelFilter === m ? '#fff' : '#666',
-                transition: 'all 0.15s',
-              }}>{m}</button>
-            ))}
-          </div>
-
-          {/* Sort */}
-          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ color: MUTED, fontSize: 12 }}>Sort by</span>
-            <select
-              value={sortBy}
-              onChange={e => setSortBy(e.target.value as SortKey)}
-              style={{ background: '#1a1a1a', border: '1px solid #333', color: '#ccc', borderRadius: 8, padding: '5px 10px', fontSize: 12, cursor: 'pointer', outline: 'none' }}
-            >
-              <option value="total">Overall Score</option>
-              <option value="spenders">Spenders</option>
-              <option value="speed">Speed</option>
-              <option value="quality">Spend Quality</option>
-              <option value="completion">Completion</option>
-            </select>
-          </div>
+      {/* ── Filters + sort ── */}
+      <div style={{ padding: '20px 32px 0', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        {/* Model pills */}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {usedModels.map(m => (
+            <button key={m} onClick={() => setModelFilter(m)} style={{
+              padding: '5px 14px', borderRadius: 999, fontSize: 12, fontWeight: 600, border: 'none', cursor: 'pointer',
+              background: modelFilter === m ? BLUE : '#1a1a1a',
+              color:      modelFilter === m ? '#fff' : '#666',
+              transition: 'all 0.15s',
+            }}>{m}</button>
+          ))}
         </div>
-      )}
+
+        {/* Sort */}
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ color: MUTED, fontSize: 12 }}>Sort by</span>
+          <select
+            value={sortBy}
+            onChange={e => setSortBy(e.target.value as SortKey)}
+            style={{ background: '#1a1a1a', border: '1px solid #333', color: '#ccc', borderRadius: 8, padding: '5px 10px', fontSize: 12, cursor: 'pointer', outline: 'none' }}
+          >
+            <option value="total">Overall Score</option>
+            <option value="spenders">Spenders</option>
+            <option value="speed">Speed</option>
+            <option value="quality">Spend Quality</option>
+            <option value="completion">Completion</option>
+          </select>
+        </div>
+      </div>
 
       {/* ── Scoring key + live benchmarks ── */}
       {!loading && rows.length > 0 && (
@@ -534,70 +487,8 @@ export default function SwapScorePage() {
           </div>
         )}
 
-        {/* ── By Model view ── */}
-        {!loading && rows.length > 0 && viewMode === 'models' && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 16 }}>
-            {modelSummaries.map((m, idx) => {
-              const col   = scoreColor(m.avgScore)
-              const lbl   = scoreLabel(m.avgScore)
-              return (
-                <div key={m.model} style={{
-                  background: CARD,
-                  border: `1px solid ${idx === 0 ? col + '55' : '#1e1e1e'}`,
-                  borderRadius: 14,
-                  overflow: 'hidden',
-                }}>
-                  {/* Card header */}
-                  <div style={{
-                    padding: '18px 20px',
-                    borderBottom: '1px solid #1e1e1e',
-                    background: idx === 0 ? col + '08' : 'transparent',
-                    display: 'flex', alignItems: 'center', gap: 14,
-                  }}>
-                    {/* Rank */}
-                    <div style={{
-                      width: 32, height: 32, borderRadius: '50%', flexShrink: 0,
-                      background: idx === 0 ? BLUE + '22' : '#1a1a1a',
-                      border: `1px solid ${idx === 0 ? BLUE : '#333'}`,
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      color: idx === 0 ? BLUE : MUTED, fontSize: 12, fontWeight: 800,
-                    }}>#{idx + 1}</div>
-
-                    <ScoreRing score={m.avgScore} size={54} />
-
-                    <div>
-                      <div style={{ color: '#fff', fontSize: 17, fontWeight: 800, marginBottom: 4 }}>{m.model}</div>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <span style={{ background: col + '22', color: col, borderRadius: 6, padding: '1px 7px', fontSize: 10, fontWeight: 700 }}>{lbl}</span>
-                        <span style={{ background: '#1a1a1a', color: '#666', borderRadius: 6, padding: '1px 7px', fontSize: 10, fontWeight: 600 }}>{m.count} partner{m.count !== 1 ? 's' : ''}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Stats grid */}
-                  <div style={{ padding: '16px 20px', display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-                    {[
-                      { label: 'Avg Score',   value: m.avgScore + '/100', color: col   },
-                      { label: 'Total Subs',  value: m.subs.toLocaleString(), color: '#fff' },
-                      { label: 'Spenders',    value: String(m.spenders),   color: m.spenders > 0 ? GREEN : MUTED },
-                      { label: 'Earned',      value: fmt2(m.earnings),     color: m.earnings > 0 ? GREEN : MUTED },
-                      { label: 'Avg Speed',   value: m.avgSpeed.toFixed(1) + '/d', color: '#aaa' },
-                      { label: 'Partners',    value: String(m.count),      color: BLUE  },
-                    ].map(s => (
-                      <div key={s.label} style={{ background: '#0d0d0d', borderRadius: 8, padding: '8px 10px', textAlign: 'center' }}>
-                        <div style={{ color: MUTED, fontSize: 9, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 3 }}>{s.label}</div>
-                        <div style={{ color: s.color, fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>{s.value}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-
-        {/* ── By Partner view ── */}
-        {!loading && rows.length > 0 && viewMode === 'partners' && (
+        {/* ── Partner leaderboard ── */}
+        {!loading && rows.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {scored.map(({ row, s }, idx) => {
               const col         = scoreColor(s.total)
