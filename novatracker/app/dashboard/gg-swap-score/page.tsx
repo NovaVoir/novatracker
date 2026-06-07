@@ -165,6 +165,17 @@ function StatBox({ label, value, color }: { label: string; value: string; color:
   )
 }
 
+// ── Recommendation thresholds ─────────────────────────────────────────────────
+const REBOOK_STRONG = 60  // green  — definitely rebook
+const REBOOK_WEAK   = 45  // amber  — worth another try
+// below REBOOK_WEAK  — red: explore new partners
+
+function rebookTier(score: number): 'strong' | 'weak' | 'new' {
+  if (score >= REBOOK_STRONG) return 'strong'
+  if (score >= REBOOK_WEAK)   return 'weak'
+  return 'new'
+}
+
 // ── Types ──────────────────────────────────────────────────────────────────────
 type SortKey  = 'total' | 'spenders' | 'speed' | 'quality' | 'completion'
 type ViewMode = 'partners' | 'models'
@@ -176,6 +187,7 @@ export default function SwapScorePage() {
   const [modelFilter, setModelFilter] = useState('All')
   const [sortBy, setSortBy]           = useState<SortKey>('total')
   const [viewMode, setViewMode]       = useState<ViewMode>('partners')
+  const [recModel, setRecModel]       = useState('')  // recommendation panel model tab
 
   useEffect(() => {
     fetch('/api/assigned-links?type=swap')
@@ -237,6 +249,23 @@ export default function SwapScorePage() {
     }))
     .sort((a, b) => b.avgScore - a.avgScore)
 
+  // ── Recommendation panel data ─────────────────────────────────────────────────
+  const modelNames = Array.from(new Set(rows.map(r => r.model).filter(Boolean) as string[])).sort()
+
+  // Default recModel to the first model once data loads
+  const activeRecModel = recModel || modelNames[0] || ''
+
+  // Top 5 swap partners for the selected model, sorted by score
+  const recTop5 = rows
+    .filter(r => r.model === activeRecModel)
+    .map(r => ({ row: r, s: calcScore(r, benchmarks) }))
+    .sort((a, b) => b.s.total - a.s.total)
+    .slice(0, 5)
+
+  const bestRecScore    = recTop5[0]?.s.total ?? 0
+  const allScoresLow    = recTop5.length > 0 && bestRecScore < REBOOK_WEAK
+  const someScoresGood  = recTop5.some(x => x.s.total >= REBOOK_WEAK)
+
   // ── Render ────────────────────────────────────────────────────────────────────
   return (
     <div style={{ minHeight: '100vh', background: BG, color: '#fff', fontFamily: 'system-ui, sans-serif' }}>
@@ -282,6 +311,161 @@ export default function SwapScorePage() {
           </div>
         )}
       </div>
+
+      {/* ── Recommendations panel ── */}
+      {!loading && modelNames.length > 0 && (
+        <div style={{ padding: '24px 32px 0' }}>
+          <div style={{
+            background: CARD,
+            border: `1px solid ${BLUE}33`,
+            borderRadius: 16,
+            overflow: 'hidden',
+          }}>
+            {/* Panel header */}
+            <div style={{
+              padding: '16px 24px',
+              borderBottom: '1px solid #1e1e1e',
+              background: BLUE + '08',
+              display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+            }}>
+              <div style={{ flex: 1 }}>
+                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 800, letterSpacing: -0.2 }}>
+                  🎯 Who to Swap With Again
+                </h2>
+                <p style={{ color: MUTED, fontSize: 12, margin: '3px 0 0' }}>
+                  Top 5 partners per model — green means rebook, red means find someone new
+                </p>
+              </div>
+              {/* Model selector tabs */}
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {modelNames.map(m => (
+                  <button key={m} onClick={() => setRecModel(m)} style={{
+                    padding: '5px 14px', borderRadius: 999, fontSize: 12, fontWeight: 700,
+                    border: 'none', cursor: 'pointer',
+                    background: activeRecModel === m ? BLUE : '#1a1a1a',
+                    color:      activeRecModel === m ? '#fff' : '#666',
+                    transition: 'all 0.15s',
+                  }}>{m}</button>
+                ))}
+              </div>
+            </div>
+
+            {/* Panel body */}
+            <div style={{ padding: '20px 24px' }}>
+              {recTop5.length === 0 ? (
+                <p style={{ color: MUTED, fontSize: 13, margin: 0 }}>No swap data yet for {activeRecModel}.</p>
+              ) : allScoresLow ? (
+                /* All scores low — explore new partners advisory */
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <div style={{
+                    background: RED + '10', border: `1px solid ${RED}33`,
+                    borderRadius: 12, padding: '16px 20px',
+                    display: 'flex', gap: 16, alignItems: 'flex-start',
+                  }}>
+                    <span style={{ fontSize: 28, flexShrink: 0 }}>🔍</span>
+                    <div>
+                      <p style={{ color: RED, fontSize: 14, fontWeight: 800, margin: '0 0 4px' }}>
+                        Explore New Partners for {activeRecModel}
+                      </p>
+                      <p style={{ color: '#888', fontSize: 13, margin: 0, lineHeight: 1.5 }}>
+                        None of the current swap partners for {activeRecModel} are hitting the performance threshold.
+                        The best score so far is <strong style={{ color: scoreColor(bestRecScore) }}>{bestRecScore}/100</strong>.
+                        We recommend seeking out fresh swap opportunities rather than rebooking existing partners.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Still show the ranked list with context */}
+                  <p style={{ color: MUTED, fontSize: 11, margin: '0 0 8px', textTransform: 'uppercase', letterSpacing: 0.7, fontWeight: 700 }}>Current partners — for reference</p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {recTop5.map(({ row, s }, i) => {
+                      const name = row.partner_or_provider || row.tracking_link
+                      return (
+                        <div key={row.id} style={{
+                          display: 'flex', alignItems: 'center', gap: 14,
+                          padding: '10px 14px', borderRadius: 10,
+                          background: '#0d0d0d', border: '1px solid #1a1a1a',
+                          opacity: 0.7,
+                        }}>
+                          <span style={{ color: MUTED, fontSize: 12, fontWeight: 700, width: 20, flexShrink: 0 }}>#{i + 1}</span>
+                          <ScoreRing score={s.total} size={36} />
+                          <span style={{ color: '#aaa', fontSize: 13, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {name.length > 45 ? name.slice(0, 45) + '…' : name}
+                          </span>
+                          <span style={{
+                            background: RED + '18', border: `1px solid ${RED}33`,
+                            borderRadius: 999, padding: '3px 10px',
+                            color: RED, fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap',
+                          }}>Find new →</span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : (
+                /* Mix or all good — show top 5 with individual badges */
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {!someScoresGood && (
+                    <div style={{
+                      background: YELLOW + '10', border: `1px solid ${YELLOW}33`,
+                      borderRadius: 10, padding: '10px 16px', marginBottom: 4,
+                      display: 'flex', gap: 10, alignItems: 'center',
+                    }}>
+                      <span>⚠️</span>
+                      <p style={{ color: YELLOW, fontSize: 12, margin: 0 }}>
+                        Scores are borderline for {activeRecModel} — consider exploring new partners alongside your current ones.
+                      </p>
+                    </div>
+                  )}
+                  {recTop5.map(({ row, s }, i) => {
+                    const tier = rebookTier(s.total)
+                    const name = row.partner_or_provider || row.tracking_link
+                    const badgeColor  = tier === 'strong' ? GREEN  : tier === 'weak' ? YELLOW : RED
+                    const badgeText   = tier === 'strong' ? '✓ Rebook'  : tier === 'weak' ? '↗ Worth a try' : 'Find new →'
+                    const badgeBg     = badgeColor + '18'
+                    const badgeBorder = badgeColor + '44'
+                    return (
+                      <div key={row.id} style={{
+                        display: 'flex', alignItems: 'center', gap: 14,
+                        padding: '12px 16px', borderRadius: 12,
+                        background: tier === 'strong' ? GREEN + '06' : '#0d0d0d',
+                        border: `1px solid ${tier === 'strong' ? GREEN + '22' : '#1e1e1e'}`,
+                        transition: 'all 0.15s',
+                      }}>
+                        {/* Rank */}
+                        <span style={{ color: i === 0 ? BLUE : MUTED, fontSize: 13, fontWeight: 800, width: 24, flexShrink: 0 }}>#{i + 1}</span>
+
+                        {/* Score ring */}
+                        <ScoreRing score={s.total} size={40} />
+
+                        {/* Partner name */}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <p style={{ color: '#ddd', fontSize: 13, fontWeight: 600, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {name.length > 50 ? name.slice(0, 50) + '…' : name}
+                          </p>
+                          <p style={{ color: MUTED, fontSize: 11, margin: '2px 0 0' }}>
+                            {row.subs_received ?? 0} subs · {row.fans_who_spent ?? 0} spender{row.fans_who_spent !== 1 ? 's' : ''}
+                            {(row.earnings ?? 0) > 0 ? ` · ${fmt2(row.earnings)} earned` : ''}
+                          </p>
+                        </div>
+
+                        {/* Rebook badge */}
+                        <span style={{
+                          background: badgeBg, border: `1px solid ${badgeBorder}`,
+                          borderRadius: 999, padding: '5px 14px',
+                          color: badgeColor, fontSize: 12, fontWeight: 800, whiteSpace: 'nowrap', flexShrink: 0,
+                        }}>
+                          {badgeText}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Filters + sort (partner view only) ── */}
       {viewMode === 'partners' && (
