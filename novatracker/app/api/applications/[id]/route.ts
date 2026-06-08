@@ -4,10 +4,11 @@ import { getSupabase } from '@/lib/supabase'
 // PATCH /api/applications/[id] — update status and/or notes
 export async function PATCH(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> },
 ) {
-  const sb   = getSupabase()
-  const body = await request.json()
+  const { id } = await params
+  const sb     = getSupabase()
+  const body   = await request.json()
   const { status, notes } = body
 
   const update: Record<string, unknown> = {}
@@ -24,7 +25,7 @@ export async function PATCH(
   const { error } = await sb
     .from('model_applications')
     .update(update)
-    .eq('id', params.id)
+    .eq('id', id)
 
   if (error) return Response.json({ error: error.message }, { status: 500 })
   return Response.json({ ok: true })
