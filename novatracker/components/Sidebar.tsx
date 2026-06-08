@@ -31,6 +31,25 @@ const navSections = [
     ],
   },
   {
+    heading: 'Admin',
+    allowedUsers: ['hamish', 'Archie', 'Danelle'],
+    items: [
+      {
+        href: '/dashboard/applications',
+        label: 'Model Applications',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="16" y1="13" x2="8" y2="13" />
+            <line x1="16" y1="17" x2="8" y2="17" />
+            <polyline points="10 9 9 9 8 9" />
+          </svg>
+        ),
+      },
+    ],
+  },
+  {
     heading: 'Finance Hub',
     allowedUsers: ['hamish', 'Archie', 'Danelle'],
     items: [
@@ -177,25 +196,6 @@ const navSections = [
     ],
   },
   {
-    heading: 'Admin',
-    allowedUsers: ['hamish', 'Archie', 'Danelle'],
-    items: [
-      {
-        href: '/dashboard/applications',
-        label: 'Model Applications',
-        icon: (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-            <polyline points="14 2 14 8 20 8" />
-            <line x1="16" y1="13" x2="8" y2="13" />
-            <line x1="16" y1="17" x2="8" y2="17" />
-            <polyline points="10 9 9 9 8 9" />
-          </svg>
-        ),
-      },
-    ],
-  },
-  {
     heading: 'Data',
     items: [
       {
@@ -243,7 +243,7 @@ export default function Sidebar() {
   return (
     <aside style={{
       width: 220,
-      minHeight: '100vh',
+      height: '100vh',
       background: '#0d0d0d',
       borderRight: '1px solid #1a1a1a',
       display: 'flex',
@@ -257,7 +257,7 @@ export default function Sidebar() {
         <img src="/logo.png" alt="NovaVoir" style={{ width: '100%', maxWidth: 160, display: 'block' }} />
       </div>
 
-      <nav style={{ flex: 1, padding: '12px 0', overflowY: 'auto' }}>
+      <nav style={{ flex: 1, minHeight: 0, padding: '12px 0', overflowY: 'auto' }}>
         {navSections
           .filter(section => !section.allowedUsers || !username || section.allowedUsers.includes(username))
           .map(section => ({
