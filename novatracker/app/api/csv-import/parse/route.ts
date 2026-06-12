@@ -134,11 +134,13 @@ export async function POST(request: NextRequest) {
     })
   }
 
-  // ── Infloww format ───────────────────────────────────────────────────────────
-  const hasInflowwFormat =
-    headers.some(h => h.includes('Date/Time')) &&
-    headers.some(h => h.toLowerCase().includes('creator')) &&
-    headers.some(h => h.includes('Total earnings Gross'))
+  // ── Infloww format (old Gross columns OR new Net columns) ───────────────────
+  const hasDate    = headers.some(h => h.includes('Date/Time'))
+  const hasCreator = headers.some(h => h.toLowerCase() === 'creator')
+  const hasGross   = headers.some(h => h.includes('Total earnings Gross'))
+  const hasNet     = headers.some(h => h.includes('Total earnings Net'))
+
+  const hasInflowwFormat = hasDate && hasCreator && (hasGross || hasNet)
 
   if (!hasInflowwFormat) {
     return Response.json({
@@ -146,16 +148,40 @@ export async function POST(request: NextRequest) {
     }, { status: 400 })
   }
 
-  const dateCol = headers.find(h => h.includes('Date/Time')) ?? ''
-  const creatorCol = headers.find(h => h.toLowerCase().includes('creator')) ?? ''
-  const totalCol = headers.find(h => h.includes('Total earnings Gross')) ?? ''
-  const subsCol = headers.find(h => h.includes('Subscription Gross')) ?? ''
-  const tipsCol = headers.find(h => h.includes('Tips Gross')) ?? ''
-  const msgCol = headers.find(h => h.includes('Message Gross')) ?? ''
-  const postsCol = headers.find(h => h.includes('Posts Gross')) ?? ''
-  const refundCol = headers.find(h => h.includes('Refund Gross')) ?? ''
-  const newFansCol = headers.find(h => h.includes('New fans')) ?? ''
-  const activeFansCol = headers.find(h => h.includes('Active fans')) ?? ''
+  // New Infloww format reports Net figures — convert back to Gross (÷ 0.8)
+  // so the dashboard's existing gross/net toggle continues to work correctly.
+  const isNetFormat = hasNet && !hasGross
+  const toGross = (n: number) => isNetFormat ? n / 0.8 : n
+
+  const dateCol    = headers.find(h => h.includes('Date/Time')) ?? ''
+  // Match 'Creator' exactly before 'Creator group'
+  const creatorCol = headers.find(h => h.toLowerCase() === 'creator') ??
+                     headers.find(h => h.toLowerCase().includes('creator')) ?? ''
+
+  // Total earnings — accept both Gross and Net column names
+  const totalCol = headers.find(h => h.includes('Total earnings Gross') || h.includes('Total earnings Net')) ?? ''
+
+  // Subscriptions — old: "Subscription Gross", new: "Total subscription earnings Net"
+  const subsCol = headers.find(h =>
+    h.includes('Subscription Gross') ||
+    h.match(/^Total subscription earnings/i)
+  ) ?? ''
+
+  // Tips
+  const tipsCol = headers.find(h => h.includes('Tips Gross') || h.includes('Tips Net')) ?? ''
+
+  // Messages
+  const msgCol = headers.find(h => h.includes('Message Gross') || h.includes('Message Net')) ?? ''
+
+  // Posts
+  const postsCol = headers.find(h => h.includes('Posts Gross') || h.includes('Posts Net')) ?? ''
+
+  // Refunds — old: "Refund Gross", new: "Refunds Net"
+  const refundCol = headers.find(h => h.match(/^Refunds?\s+(?:Gross|Net)/i)) ?? ''
+
+  // Fan counts — old: "New fans", new: "New subscribers"
+  const newFansCol   = headers.find(h => /^New (?:fans|subscribers)$/i.test(h)) ?? ''
+  const activeFansCol = headers.find(h => /^Active fans$/i.test(h)) ?? ''
 
   const parsed: Record<string, unknown>[] = []
   const unmatched = new Set<string>()
@@ -174,13 +200,13 @@ export async function POST(request: NextRequest) {
       date: dateStr,
       model_name: modelName,
       platform,
-      subscription_gross: parseNum(row[subsCol]),
-      tips_gross: parseNum(row[tipsCol]),
-      message_gross: parseNum(row[msgCol]),
-      posts_gross: postsCol ? parseNum(row[postsCol]) : 0,
-      refund_gross: refundCol ? parseNum(row[refundCol]) : 0,
-      total_earnings_gross: parseNum(row[totalCol]),
-      new_fans: parseInt2(row[newFansCol]),
+      subscription_gross: toGross(parseNum(row[subsCol])),
+      tips_gross:         toGross(parseNum(row[tipsCol])),
+      message_gross:      toGross(parseNum(row[msgCol])),
+      posts_gross:        postsCol  ? toGross(parseNum(row[postsCol]))  : 0,
+      refund_gross:       refundCol ? toGross(parseNum(row[refundCol])) : 0,
+      total_earnings_gross: toGross(parseNum(row[totalCol])),
+      new_fans:   parseInt2(row[newFansCol]),
       active_fans: parseInt2(row[activeFansCol]),
     })
   }
