@@ -505,6 +505,7 @@ function PaySummary({
   const [deleting, setDeleting]             = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete]   = useState<string | null>(null)
   const [copiedAddr, setCopiedAddr]         = useState<string | null>(null)
+  const [selectedWeek, setSelectedWeek]     = useState<number | null>(null)
 
   const monthKey     = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
   const allStaff     = [...new Set(records.map(r => r.staff_name))].sort()
@@ -521,8 +522,13 @@ function PaySummary({
   const monthTotal  = monthRecords.reduce((s, r) => s + (r.total_pay ?? 0), 0)
   const monthUnpaid = monthRecords.filter(r => !r.paid).reduce((s, r) => s + (r.total_pay ?? 0), 0)
 
-  // Collect distinct week numbers from filtered records, ascending
+  // Collect distinct week numbers from filtered records, newest first
   const weekNums = [...new Set(filtered.map(r => r.week_number).filter((n): n is number => n !== null))].sort((a, b) => b - a)
+
+  // Active week — default to the most recent week whenever weekNums changes
+  const activeWeek = selectedWeek !== null && weekNums.includes(selectedWeek)
+    ? selectedWeek
+    : weekNums[0] ?? null
 
   async function togglePaid(r: WeeklyPay) {
     const newPaid = !r.paid
@@ -591,13 +597,13 @@ function PaySummary({
         </div>
       </div>
 
-      {/* ── Summary chips ── */}
+      {/* ── Summary chips — month totals ── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, padding: '16px 24px', borderBottom: '1px solid ' + BORDER }}>
         {[
-          { label: MONTH_FULL[viewMonth] + ' Total',  value: fmtK(monthTotal),              color: ORANGE },
-          { label: 'Unpaid',                           value: fmtK(monthUnpaid),             color: RED    },
-          { label: 'Paid',                             value: fmtK(monthTotal - monthUnpaid), color: GREEN  },
-          { label: 'Weeks in view',                    value: String(weekNums.length),        color: BLUE   },
+          { label: MONTH_FULL[viewMonth] + ' Total',  value: fmtK(monthTotal),               color: ORANGE },
+          { label: 'Month Unpaid',                     value: fmtK(monthUnpaid),              color: RED    },
+          { label: 'Month Paid',                       value: fmtK(monthTotal - monthUnpaid),  color: GREEN  },
+          { label: 'Weeks This Month',                 value: String(weekNums.length),         color: BLUE   },
         ].map(c => (
           <div key={c.label} style={{ background: CARD2, border: '1px solid ' + BORDER, borderRadius: 10, padding: '14px 18px' }}>
             <div style={{ color: MUTED, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 4 }}>{c.label}</div>
@@ -606,13 +612,57 @@ function PaySummary({
         ))}
       </div>
 
-      {/* ── Week sections ── */}
+      {/* ── Week tabs ── */}
+      {weekNums.length > 0 && (
+        <div style={{ padding: '0 24px', borderBottom: '1px solid ' + BORDER, background: '#0d0d0d', display: 'flex', gap: 0, overflowX: 'auto' }}>
+          {weekNums.map(weekNum => {
+            const wr       = filtered.filter(r => r.week_number === weekNum)
+            const wTotal   = wr.reduce((s, r) => s + (r.total_pay ?? 0), 0)
+            const wUnpaid  = wr.filter(r => !r.paid).reduce((s, r) => s + (r.total_pay ?? 0), 0)
+            const wYear    = wr[0]?.year ?? viewYear
+            const dr       = weekDateRange(wYear, weekNum)
+            const isActive = weekNum === activeWeek
+            return (
+              <button
+                key={weekNum}
+                onClick={() => setSelectedWeek(weekNum)}
+                style={{
+                  flexShrink: 0,
+                  padding: '12px 20px',
+                  border: 'none',
+                  borderBottom: isActive ? `2px solid ${ORANGE}` : '2px solid transparent',
+                  background: isActive ? ORANGE + '10' : 'transparent',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  transition: 'all 0.15s',
+                }}
+              >
+                <div style={{ color: isActive ? ORANGE : '#ccc', fontSize: 13, fontWeight: 800, whiteSpace: 'nowrap' }}>
+                  Week {weekNum}
+                </div>
+                <div style={{ color: MUTED, fontSize: 10, marginTop: 1, whiteSpace: 'nowrap' }}>{dr}</div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 4, alignItems: 'center' }}>
+                  <span style={{ color: isActive ? ORANGE : '#888', fontSize: 12, fontWeight: 700, fontFamily: 'monospace' }}>{fmtK(wTotal)}</span>
+                  {wUnpaid > 0 && (
+                    <span style={{ color: RED, fontSize: 10, fontWeight: 700, background: RED + '15', borderRadius: 4, padding: '1px 5px' }}>
+                      {fmtK(wUnpaid)} due
+                    </span>
+                  )}
+                </div>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {/* ── Active week content ── */}
       <div style={{ padding: '20px 24px' }}>
         {weekNums.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '40px 0', color: MUTED, fontSize: 13 }}>
             No staff pay records for {MONTH_FULL[viewMonth]} {viewYear}.
           </div>
-        ) : weekNums.map(weekNum => {
+        ) : activeWeek === null ? null : (() => {
+          const weekNum   = activeWeek
           const weekRecords = filtered.filter(r => r.week_number === weekNum)
           const weekTotal   = weekRecords.reduce((s, r) => s + (r.total_pay ?? 0), 0)
           const weekUnpaid  = weekRecords.filter(r => !r.paid).reduce((s, r) => s + (r.total_pay ?? 0), 0)
@@ -620,7 +670,7 @@ function PaySummary({
           const dateRange   = weekDateRange(weekYear, weekNum)
 
           return (
-            <div key={weekNum} style={{ marginBottom: 28 }}>
+            <div key={weekNum} style={{ marginBottom: 0 }}>
 
               {/* Week header with big total */}
               <div style={{
@@ -803,7 +853,7 @@ function PaySummary({
               </div>
             </div>
           )
-        })}
+        })()}
       </div>
     </div>
   )
