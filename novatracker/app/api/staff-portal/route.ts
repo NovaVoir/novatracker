@@ -186,7 +186,7 @@ export async function POST(request: NextRequest) {
     // Update totals + crypto address only — leave paid untouched
     await sb
       .from('staff_weekly_pay')
-      .update({ total_pay: weekTotal, crypto_address: crypto_address ?? null, updated_at: new Date().toISOString() })
+      .update({ total_pay: weekTotal, crypto_address: crypto_address ?? null })
       .eq('id', existing.id)
   } else {
     // New record
