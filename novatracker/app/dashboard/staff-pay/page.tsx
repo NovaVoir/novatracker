@@ -522,13 +522,13 @@ function PaySummary({
   const monthTotal  = monthRecords.reduce((s, r) => s + (r.total_pay ?? 0), 0)
   const monthUnpaid = monthRecords.filter(r => !r.paid).reduce((s, r) => s + (r.total_pay ?? 0), 0)
 
-  // Collect distinct week numbers from filtered records, newest first
-  const weekNums = [...new Set(filtered.map(r => r.week_number).filter((n): n is number => n !== null))].sort((a, b) => b - a)
+  // Collect distinct week numbers from filtered records, earliest first
+  const weekNums = [...new Set(filtered.map(r => r.week_number).filter((n): n is number => n !== null))].sort((a, b) => a - b)
 
-  // Active week — default to the most recent week whenever weekNums changes
+  // Active week — default to the most recent (last) week whenever weekNums changes
   const activeWeek = selectedWeek !== null && weekNums.includes(selectedWeek)
     ? selectedWeek
-    : weekNums[0] ?? null
+    : weekNums[weekNums.length - 1] ?? null
 
   async function togglePaid(r: WeeklyPay) {
     const newPaid = !r.paid
