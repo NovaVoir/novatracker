@@ -41,7 +41,7 @@ function Sparkline({ points, color }: { points: number[]; color: string }) {
   )
 }
 
-const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin']
+const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin', 'Rina', 'Yasmin Shami']
 
 interface TrackingRow {
   id: number

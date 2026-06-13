@@ -10,21 +10,23 @@ import { Line, Doughnut } from 'react-chartjs-2'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, ArcElement, Filler, Tooltip, Legend)
 
-const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin'] as const
+const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin', 'Rina', 'Yasmin Shami'] as const
 type ModelName = typeof MODELS[number]
 type Period = 'day' | 'week' | 'month'
 type HeroView = 'yesterday' | 'day' | 'week' | 'month' | 'last_month' | 'predict'
 
 const MODEL_COLOURS: Record<string, string> = {
-  Sabrina: '#FF6B00',
-  Emily:   '#3B82F6',
-  Julia:   '#22C55E',
-  Lily:    '#A855F7',
-  Luna:    '#F59E0B',
-  Mia:     '#EF4444',
-  Olivia:  '#06B6D4',
-  Rosa:    '#EC4899',
-  Yasmin:  '#84CC16',
+  Sabrina:      '#FF6B00',
+  Emily:        '#3B82F6',
+  Julia:        '#22C55E',
+  Lily:         '#A855F7',
+  Luna:         '#F59E0B',
+  Mia:          '#EF4444',
+  Olivia:       '#06B6D4',
+  Rosa:         '#EC4899',
+  Yasmin:       '#84CC16',
+  Rina:         '#14B8A6',
+  'Yasmin Shami': '#F43F5E',
 }
 
 interface GGDeal { package_price: number; start_date: string | null; created_at: string }

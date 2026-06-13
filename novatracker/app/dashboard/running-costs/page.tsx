@@ -15,12 +15,31 @@ const MUTED  = '#555'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const SHARING_PLATFORMS = ['onlyfans_main', 'fansly'] // OF 2nd excluded
-const MODELS = ['Lily', 'Emily', 'Sabrina', 'Julia', 'Yasmin', 'Mia', 'Olivia', 'Rosa', 'Luna']
-const FREQUENCIES = [
-  { value: 'monthly', label: 'Monthly' },
-  { value: 'annual',  label: 'Annual'  },
-  { value: 'weekly',  label: 'Weekly'  },
-]
+const MODELS = ['Lily', 'Emily', 'Sabrina', 'Julia', 'Yasmin', 'Mia', 'Olivia', 'Rosa', 'Luna', 'Rina', 'Yasmin Shami']
+// Tag system
+const TAG_OPTIONS = [
+  { value: 'fixed',   label: 'Fixed',   color: '#22C55E' },
+  { value: 'one-off', label: 'One-Off', color: '#3B82F6' },
+  { value: 'model',   label: 'Model',   color: '#EC4899' },
+] as const
+
+const TAG_ROW_BG: Record<string, string> = {
+  fixed:    'rgba(34,197,94,0.05)',
+  'one-off':'rgba(59,130,246,0.05)',
+  model:    'rgba(236,72,153,0.05)',
+}
+// Platform options for model-specific costs
+const PLATFORM_OPTIONS = [
+  { value: 'both',     label: 'Both',     color: '#8B5CF6' },
+  { value: 'onlyfans', label: 'OnlyFans', color: '#00AFF0' },
+  { value: 'fansly',   label: 'Fansly',   color: '#6366F1' },
+] as const
+// Maps revenue-data platform keys → display info
+const PLATFORM_KEY_DISPLAY: Record<string, { label: string; color: string }> = {
+  onlyfans_main: { label: 'OnlyFans', color: '#00AFF0' },
+  fansly:        { label: 'Fansly',   color: '#6366F1' },
+}
+
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December']
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -31,9 +50,11 @@ interface CostRow {
   cost_type: 'general' | 'model'
   model_name: string | null
   frequency: 'monthly' | 'annual' | 'weekly'
+  tag: 'fixed' | 'one-off' | 'model' | null
   notes: string
   cost_date: string | null   // YYYY-MM-DD
   active: boolean
+  account_platform: string | null  // 'onlyfans' | 'fansly' | 'both' | null (null = both)
   created_at: string
   updated_at: string
 }
@@ -48,6 +69,9 @@ function toMonthly(amount: number, frequency: CostRow['frequency']): number {
   return amount
 }
 
+function firstDayOfMonth(year: number, month: number): Date {
+  return new Date(year, month, 1, 0, 0, 0)
+}
 function lastDayOfMonth(year: number, month: number): Date {
   return new Date(year, month + 1, 0, 23, 59, 59)
 }
@@ -226,14 +250,14 @@ function Badge({ children, color }: { children: React.ReactNode; color: string }
 }
 
 // ── Add Row Form ───────────────────────────────────────────────────────────────
-function AddCostForm({ onAdd }: { onAdd: () => void }) {
+function AddCostForm({ onAdd, defaultDate }: { onAdd: () => void; defaultDate?: string }) {
   const [name, setName]           = useState('')
   const [amount, setAmount]       = useState('')
-  const [costType, setCostType]   = useState<'general' | 'model'>('general')
-  const [modelName, setModelName] = useState(MODELS[0])
-  const [frequency, setFrequency] = useState<'monthly' | 'annual' | 'weekly'>('monthly')
-  const [notes, setNotes]         = useState('')
-  const [costDate, setCostDate]   = useState(todayStr())
+  const [tag, setTag]             = useState<'fixed' | 'one-off' | 'model'>('fixed')
+  const [modelName, setModelName]             = useState(MODELS[0])
+  const [accountPlatform, setAccountPlatform] = useState<'both' | 'onlyfans' | 'fansly'>('both')
+  const [notes, setNotes]                     = useState('')
+  const [costDate, setCostDate]   = useState(defaultDate ?? todayStr())
   const [saving, setSaving]       = useState(false)
   const [err, setErr]             = useState('')
 
@@ -244,41 +268,37 @@ function AddCostForm({ onAdd }: { onAdd: () => void }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: name.trim(),
-        amount: parseFloat(amount),
-        cost_type: costType,
-        model_name: costType === 'model' ? modelName : null,
-        frequency,
-        notes: notes.trim(),
-        cost_date: costDate || todayStr(),
+        name:             name.trim(),
+        amount:           parseFloat(amount),
+        cost_type:        tag === 'model' ? 'model' : 'general',
+        model_name:       tag === 'model' ? modelName : null,
+        account_platform: tag === 'model' ? accountPlatform : null,
+        frequency:        'monthly',
+        notes:            notes.trim(),
+        cost_date:        costDate || todayStr(),
+        tag,
       }),
     })
     const json = await res.json()
     setSaving(false)
     if (json.error) { setErr(json.error); return }
-    setName(''); setAmount(''); setCostType('general'); setModelName(MODELS[0])
-    setFrequency('monthly'); setNotes(''); setCostDate(todayStr())
+    setName(''); setAmount(''); setTag('fixed'); setModelName(MODELS[0])
+    setAccountPlatform('both'); setNotes(''); setCostDate(defaultDate ?? todayStr())
     onAdd()
   }
 
+  const tagCfg = TAG_OPTIONS.find(t => t.value === tag) ?? TAG_OPTIONS[0]
+
   return (
-    <div style={{
-      background: CARD, border: '1px solid ' + BORDER, borderRadius: 12,
-      padding: '20px 24px', marginBottom: 28,
-    }}>
+    <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 12, padding: '20px 24px', marginBottom: 28 }}>
       <h3 style={{ color: '#fff', fontSize: 14, fontWeight: 600, margin: '0 0 16px' }}>Add New Cost</h3>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 120px 130px 130px 130px auto', gap: 10, alignItems: 'end' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 120px 140px 1fr auto', gap: 10, alignItems: 'end' }}>
 
         {/* Name */}
         <div>
           <label style={labelStyle}>Cost Name</label>
-          <input
-            value={name}
-            onChange={e => setName(e.target.value)}
-            placeholder="e.g. Software subscription"
-            style={inputStyle}
-          />
+          <input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. SpooferBot" style={inputStyle} />
         </div>
 
         {/* Amount */}
@@ -286,43 +306,29 @@ function AddCostForm({ onAdd }: { onAdd: () => void }) {
           <label style={labelStyle}>Amount</label>
           <div style={{ position: 'relative' }}>
             <span style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: GREEN, fontWeight: 700, fontSize: 13 }}>$</span>
-            <input
-              type="number" value={amount} onChange={e => setAmount(e.target.value)}
-              placeholder="0.00" min="0" step="0.01"
-              style={{ ...inputStyle, paddingLeft: 24, width: '100%', boxSizing: 'border-box' }}
-            />
+            <input type="number" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0.00" min="0" step="0.01"
+              style={{ ...inputStyle, paddingLeft: 24, width: '100%', boxSizing: 'border-box' }} />
           </div>
         </div>
 
         {/* Date */}
         <div>
           <label style={labelStyle}>Date</label>
-          <input
-            type="date" value={costDate} onChange={e => setCostDate(e.target.value)}
-            style={inputStyle}
-          />
+          <input type="date" value={costDate} onChange={e => setCostDate(e.target.value)} style={inputStyle} />
         </div>
 
-        {/* Frequency */}
+        {/* Tag */}
         <div>
-          <label style={labelStyle}>Frequency</label>
-          <select value={frequency} onChange={e => setFrequency(e.target.value as typeof frequency)} style={selectStyle}>
-            {FREQUENCIES.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+          <label style={labelStyle}>Tag</label>
+          <select value={tag} onChange={e => setTag(e.target.value as typeof tag)}
+            style={{ ...selectStyle, color: tagCfg.color, borderColor: tagCfg.color + '66' }}>
+            {TAG_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </div>
 
-        {/* Cost Type */}
+        {/* Model selector (tag=model) or Notes */}
         <div>
-          <label style={labelStyle}>Type</label>
-          <select value={costType} onChange={e => setCostType(e.target.value as 'general' | 'model')} style={selectStyle}>
-            <option value="general">General Cost</option>
-            <option value="model">Model Cost</option>
-          </select>
-        </div>
-
-        {/* Model selector — only when type = model */}
-        <div>
-          {costType === 'model' ? (
+          {tag === 'model' ? (
             <>
               <label style={labelStyle}>Model</label>
               <select value={modelName} onChange={e => setModelName(e.target.value)} style={selectStyle}>
@@ -339,26 +345,37 @@ function AddCostForm({ onAdd }: { onAdd: () => void }) {
 
         {/* Add button */}
         <div style={{ display: 'flex', alignItems: 'flex-end' }}>
-          <button
-            onClick={handleAdd} disabled={saving}
-            style={{
-              background: ORANGE, color: '#fff', border: 'none', borderRadius: 8,
-              padding: '9px 18px', fontSize: 13, fontWeight: 600,
-              cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.7 : 1, whiteSpace: 'nowrap',
-            }}
-          >
+          <button onClick={handleAdd} disabled={saving}
+            style={{ background: ORANGE, color: '#fff', border: 'none', borderRadius: 8, padding: '9px 18px', fontSize: 13, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.7 : 1, whiteSpace: 'nowrap' }}>
             {saving ? 'Adding…' : '+ Add'}
           </button>
         </div>
       </div>
 
-      {/* Notes row when model type */}
-      {costType === 'model' && (
-        <div style={{ marginTop: 10 }}>
-          <label style={labelStyle}>Notes (optional)</label>
-          <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="Optional note" style={{ ...inputStyle, width: '100%', boxSizing: 'border-box' }} />
-        </div>
-      )}
+      {/* Account + Notes row when tag=model */}
+      {tag === 'model' && (() => {
+        const pfCfg = PLATFORM_OPTIONS.find(p => p.value === accountPlatform) ?? PLATFORM_OPTIONS[0]
+        return (
+          <div style={{ marginTop: 10, display: 'grid', gridTemplateColumns: '180px 1fr', gap: 10 }}>
+            <div>
+              <label style={labelStyle}>Account</label>
+              <select
+                value={accountPlatform}
+                onChange={e => setAccountPlatform(e.target.value as typeof accountPlatform)}
+                style={{ ...selectStyle, color: pfCfg.color, borderColor: pfCfg.color + '66' }}
+              >
+                <option value="both">Both (OF + Fansly)</option>
+                <option value="onlyfans">OnlyFans only</option>
+                <option value="fansly">Fansly only</option>
+              </select>
+            </div>
+            <div>
+              <label style={labelStyle}>Notes (optional)</label>
+              <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="Optional note" style={{ ...inputStyle, width: '100%', boxSizing: 'border-box' }} />
+            </div>
+          </div>
+        )
+      })()}
 
       {err && <p style={{ color: RED, fontSize: 12, margin: '10px 0 0' }}>{err}</p>}
     </div>
@@ -395,41 +412,46 @@ function CostTable({
     )
   }
 
-  const col: React.CSSProperties = { padding: '10px 14px' }
+  const cp: React.CSSProperties = { padding: '10px 14px' }
 
   return (
     <div style={{ overflowX: 'auto' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead>
           <tr style={{ borderBottom: '1px solid ' + BORDER }}>
-            <th style={{ ...col, textAlign: 'left',   ...hd }}>Name</th>
-            {type === 'model' && <th style={{ ...col, textAlign: 'left',   ...hd }}>Model</th>}
-            <th style={{ ...col, textAlign: 'center', ...hd }}>Date</th>
-            <th style={{ ...col, textAlign: 'right',  ...hd }}>Amount</th>
-            <th style={{ ...col, textAlign: 'center', ...hd }}>Freq.</th>
-            <th style={{ ...col, textAlign: 'right',  ...hd }}>/Month</th>
-            <th style={{ ...col, textAlign: 'left',   ...hd }}>Notes</th>
-            <th style={{ ...col, textAlign: 'center', ...hd }}>Active</th>
-            <th style={{ ...col, textAlign: 'center', ...hd }}></th>
+            <th style={{ ...cp, textAlign: 'left',   ...hd }}>Name</th>
+            {type === 'model' && <th style={{ ...cp, textAlign: 'left',   ...hd }}>Model</th>}
+            {type === 'model' && <th style={{ ...cp, textAlign: 'center', ...hd }}>Account</th>}
+            <th style={{ ...cp, textAlign: 'center', ...hd }}>Date</th>
+            <th style={{ ...cp, textAlign: 'center', ...hd }}>Tag</th>
+            <th style={{ ...cp, textAlign: 'right',  ...hd }}>Amount</th>
+            <th style={{ ...cp, textAlign: 'left',   ...hd }}>Notes</th>
+            <th style={{ ...cp, textAlign: 'center', ...hd }}>Active</th>
+            <th style={{ ...cp, textAlign: 'center', ...hd }}></th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, i) => {
-            const monthly = toMonthly(row.amount, row.frequency)
+          {rows.map((row) => {
+            const tag = row.tag ?? (type === 'model' ? 'model' : 'fixed')
+            const tagCfg = TAG_OPTIONS.find(t => t.value === tag) ?? TAG_OPTIONS[0]
+            const rowBg  = TAG_ROW_BG[tag] ?? 'transparent'
+            const ap     = (row.account_platform ?? 'both') as 'both' | 'onlyfans' | 'fansly'
+            const pfCfg  = PLATFORM_OPTIONS.find(p => p.value === ap) ?? PLATFORM_OPTIONS[0]
+
             return (
               <tr key={row.id} style={{
                 borderBottom: '1px solid ' + BORDER,
-                background: i % 2 === 0 ? 'transparent' : CARD2,
+                background: rowBg,
                 opacity: row.active ? 1 : 0.45,
               }}>
                 {/* Name */}
-                <td style={col}>
+                <td style={cp}>
                   <EditableCell value={row.name} onChange={v => onUpdate(row.id, { name: v })} placeholder="Cost name" />
                 </td>
 
-                {/* Model */}
+                {/* Model selector (model table only) */}
                 {type === 'model' && (
-                  <td style={col}>
+                  <td style={cp}>
                     <SelectCell
                       value={(row.model_name ?? MODELS[0]) as string & typeof MODELS[0]}
                       options={MODELS.map(m => ({ value: m, label: m }))}
@@ -438,45 +460,79 @@ function CostTable({
                   </td>
                 )}
 
+                {/* Account platform (model table only) */}
+                {type === 'model' && (
+                  <td style={{ ...cp, textAlign: 'center' }}>
+                    <select
+                      value={ap}
+                      onChange={e => onUpdate(row.id, { account_platform: e.target.value })}
+                      style={{
+                        background: pfCfg.color + '22', border: '1px solid ' + pfCfg.color + '55',
+                        borderRadius: 6, color: pfCfg.color, fontSize: 11, fontWeight: 700,
+                        padding: '3px 8px', cursor: 'pointer', outline: 'none',
+                      }}
+                    >
+                      <option value="both">Both</option>
+                      <option value="onlyfans">OnlyFans</option>
+                      <option value="fansly">Fansly</option>
+                    </select>
+                  </td>
+                )}
+
                 {/* Date */}
-                <td style={{ ...col, textAlign: 'center' }}>
+                <td style={{ ...cp, textAlign: 'center' }}>
                   <EditableCell
                     value={row.cost_date ?? todayStr()}
-                    type="date"
-                    align="center"
+                    type="date" align="center"
                     onChange={v => onUpdate(row.id, { cost_date: v })}
                   />
                 </td>
 
+                {/* Tag selector */}
+                <td style={{ ...cp, textAlign: 'center' }}>
+                  <select
+                    value={tag}
+                    onChange={e => {
+                      const newTag = e.target.value as 'fixed' | 'one-off' | 'model'
+                      const newCostType = newTag === 'model' ? 'model' : 'general'
+                      // Only include cost_type in the patch when it actually changes —
+                      // handleUpdate uses 'cost_type' in patch to decide whether to reload.
+                      // Sending it for Fixed→One-Off (where it stays 'general') would
+                      // trigger a loadData() that races with the tag save and reverts it.
+                      const patch: Partial<CostRow> = { tag: newTag }
+                      if (newCostType !== row.cost_type) {
+                        patch.cost_type = newCostType
+                        patch.model_name = newTag === 'model' ? (row.model_name ?? MODELS[0]) : null
+                      }
+                      onUpdate(row.id, patch)
+                    }}
+                    style={{
+                      background: tagCfg.color + '22', border: '1px solid ' + tagCfg.color + '55',
+                      borderRadius: 6, color: tagCfg.color, fontSize: 11, fontWeight: 700,
+                      padding: '3px 8px', cursor: 'pointer', outline: 'none',
+                    }}
+                  >
+                    <option value="fixed">Fixed</option>
+                    <option value="one-off">One-Off</option>
+                    <option value="model">Model</option>
+                  </select>
+                </td>
+
                 {/* Amount */}
-                <td style={{ ...col, textAlign: 'right' }}>
+                <td style={{ ...cp, textAlign: 'right' }}>
                   <EditableCell
                     value={row.amount} type="number" prefix="$" align="right"
                     onChange={v => onUpdate(row.id, { amount: parseFloat(v) || 0 })}
                   />
                 </td>
 
-                {/* Frequency */}
-                <td style={{ ...col, textAlign: 'center' }}>
-                  <SelectCell
-                    value={row.frequency}
-                    options={FREQUENCIES as { value: CostRow['frequency']; label: string }[]}
-                    onChange={v => onUpdate(row.id, { frequency: v })}
-                  />
-                </td>
-
-                {/* /Month */}
-                <td style={{ ...col, textAlign: 'right', color: GREEN, fontWeight: 600, fontSize: 13 }}>
-                  {fmt(monthly)}
-                </td>
-
                 {/* Notes */}
-                <td style={col}>
+                <td style={cp}>
                   <EditableCell value={row.notes} onChange={v => onUpdate(row.id, { notes: v })} placeholder="Add a note…" />
                 </td>
 
                 {/* Active */}
-                <td style={{ ...col, textAlign: 'center' }}>
+                <td style={{ ...cp, textAlign: 'center' }}>
                   <button
                     onClick={() => onUpdate(row.id, { active: !row.active })}
                     style={{
@@ -491,7 +547,7 @@ function CostTable({
                 </td>
 
                 {/* Delete */}
-                <td style={{ ...col, textAlign: 'center' }}>
+                <td style={{ ...cp, textAlign: 'center' }}>
                   <button
                     onClick={() => onDelete(row.id)} title="Delete"
                     style={{ background: 'none', border: 'none', color: MUTED, cursor: 'pointer', padding: '4px 6px', borderRadius: 6, fontSize: 16, lineHeight: 1 }}
@@ -533,54 +589,149 @@ function SummaryCards({ generalMonthly, modelMonthly, perAccount, isCurrentMonth
   )
 }
 
-// ── Per-Model Cost Breakdown ───────────────────────────────────────────────────
-function ModelCostBreakdown({ rows, generalPerAccount }: { rows: CostRow[]; generalPerAccount: number }) {
+// ── Per-Account Cost Breakdown ────────────────────────────────────────────────
+function ModelCostBreakdown({
+  rows,
+  generalPerAccount,
+  modelPlatforms,
+}: {
+  rows: CostRow[]
+  generalPerAccount: number
+  modelPlatforms: Record<string, string[]>
+}) {
   const activeModelRows = rows.filter(r => r.active && r.cost_type === 'model' && r.model_name)
   if (activeModelRows.length === 0 && generalPerAccount === 0) return null
 
-  const byModel: Record<string, { rows: CostRow[]; total: number }> = {}
-  for (const m of MODELS) byModel[m] = { rows: [], total: 0 }
-  for (const r of activeModelRows) {
-    const m = r.model_name!
-    if (!byModel[m]) byModel[m] = { rows: [], total: 0 }
-    byModel[m].rows.push(r)
-    byModel[m].total += toMonthly(r.amount, r.frequency)
+  // Build per-account rows: each (model, platformKey) pair
+  type AccountRow = {
+    model: string
+    platformKey: string
+    label: string
+    color: string
+    generalShare: number
+    modelCosts: number
+    total: number
+    breakdown: Array<{ name: string; amount: number }>
+  }
+
+  const accountRows: AccountRow[] = []
+
+  for (const model of MODELS) {
+    // Fall back to all SHARING_PLATFORMS if we have no revenue data for this model
+    const platforms = (modelPlatforms[model] ?? []).length > 0
+      ? modelPlatforms[model]
+      : SHARING_PLATFORMS
+
+    const modelCostRows = activeModelRows.filter(r => r.model_name === model)
+
+    for (const platformKey of platforms) {
+      const { label, color } = PLATFORM_KEY_DISPLAY[platformKey] ?? { label: platformKey, color: '#888' }
+      let modelCostAmount = 0
+      const breakdown: Array<{ name: string; amount: number }> = []
+
+      for (const r of modelCostRows) {
+        const ap = r.account_platform ?? 'both'
+        const monthly = toMonthly(r.amount, r.frequency)
+
+        if (ap === 'both') {
+          // Split equally across all of this model's platforms
+          const share = monthly / platforms.length
+          modelCostAmount += share
+          breakdown.push({ name: r.name, amount: share })
+        } else if (
+          (ap === 'onlyfans' && platformKey === 'onlyfans_main') ||
+          ap === platformKey
+        ) {
+          modelCostAmount += monthly
+          breakdown.push({ name: r.name, amount: monthly })
+        }
+        // else: not attributed to this platform slot
+      }
+
+      accountRows.push({
+        model, platformKey, label, color,
+        generalShare: generalPerAccount,
+        modelCosts: modelCostAmount,
+        total: generalPerAccount + modelCostAmount,
+        breakdown,
+      })
+    }
   }
 
   return (
     <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 12, overflow: 'hidden', marginTop: 24 }}>
       <div style={{ padding: '16px 20px', borderBottom: '1px solid ' + BORDER }}>
-        <h3 style={{ color: '#fff', fontSize: 14, fontWeight: 700, margin: 0 }}>Per-Model Cost Summary</h3>
+        <h3 style={{ color: '#fff', fontSize: 14, fontWeight: 700, margin: 0 }}>Per-Account Cost Breakdown</h3>
         <p style={{ color: MUTED, fontSize: 12, margin: '4px 0 0' }}>
-          General cost per account ({fmt(generalPerAccount)}/mo) is added to every model
+          {accountRows.length} accounts · General share ({fmt(generalPerAccount)}/mo) applied to each · Model costs split by platform tag
         </p>
       </div>
       <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr style={{ borderBottom: '1px solid ' + BORDER }}>
-              {['Model','General Share','Model-Specific','Total / Month','Breakdown'].map((h, i) => (
-                <th key={h} style={{ padding: '10px 20px', textAlign: i === 0 ? 'left' : i < 4 ? 'right' : 'left', color: MUTED, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8 }}>{h}</th>
+              {[
+                { h: 'Model',          align: 'left'  },
+                { h: 'Platform',       align: 'left'  },
+                { h: 'General Share',  align: 'right' },
+                { h: 'Model-Specific', align: 'right' },
+                { h: 'Total / Month',  align: 'right' },
+                { h: 'Breakdown',      align: 'left'  },
+              ].map(({ h, align }) => (
+                <th key={h} style={{
+                  padding: '10px 20px', textAlign: align as 'left' | 'right',
+                  color: MUTED, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8,
+                }}>{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {MODELS.map((m, i) => {
-              const data = byModel[m]
-              const modelSpecific = data.total
-              const totalForModel = generalPerAccount + modelSpecific
+            {accountRows.map((row, i) => {
+              const isFirstForModel = i === 0 || accountRows[i - 1].model !== row.model
+              const modelIdx        = MODELS.indexOf(row.model)
+              const rowBg           = modelIdx % 2 === 0 ? 'transparent' : CARD2
+
               return (
-                <tr key={m} style={{ borderBottom: '1px solid ' + BORDER, background: i % 2 === 0 ? 'transparent' : CARD2 }}>
-                  <td style={{ padding: '10px 20px', color: '#fff', fontSize: 13, fontWeight: 600 }}>{m}</td>
-                  <td style={{ padding: '10px 20px', textAlign: 'right', color: ORANGE, fontSize: 13 }}>{fmt(generalPerAccount)}</td>
-                  <td style={{ padding: '10px 20px', textAlign: 'right', color: '#06B6D4', fontSize: 13 }}>{fmt(modelSpecific)}</td>
-                  <td style={{ padding: '10px 20px', textAlign: 'right', color: RED, fontSize: 14, fontWeight: 700 }}>{fmt(totalForModel)}</td>
-                  <td style={{ padding: '10px 20px' }}>
+                <tr
+                  key={`${row.model}-${row.platformKey}`}
+                  style={{
+                    borderBottom: '1px solid ' + BORDER,
+                    borderTop: isFirstForModel && i > 0 ? '1px solid #2a2a2a' : undefined,
+                    background: rowBg,
+                  }}
+                >
+                  {/* Model name — only shown on first platform row for that model */}
+                  <td style={{ padding: '10px 20px', color: '#fff', fontSize: 13, fontWeight: isFirstForModel ? 700 : 400, verticalAlign: 'middle' }}>
+                    {isFirstForModel ? row.model : <span style={{ color: MUTED, fontSize: 11 }}>↳</span>}
+                  </td>
+
+                  {/* Platform badge */}
+                  <td style={{ padding: '10px 20px', verticalAlign: 'middle' }}>
+                    <Badge color={row.color}>{row.label}</Badge>
+                  </td>
+
+                  {/* General share */}
+                  <td style={{ padding: '10px 20px', textAlign: 'right', color: ORANGE, fontSize: 13, verticalAlign: 'middle' }}>
+                    {fmt(row.generalShare)}
+                  </td>
+
+                  {/* Model-specific */}
+                  <td style={{ padding: '10px 20px', textAlign: 'right', color: '#06B6D4', fontSize: 13, verticalAlign: 'middle' }}>
+                    {fmt(row.modelCosts)}
+                  </td>
+
+                  {/* Total */}
+                  <td style={{ padding: '10px 20px', textAlign: 'right', color: RED, fontSize: 14, fontWeight: 700, verticalAlign: 'middle' }}>
+                    {fmt(row.total)}
+                  </td>
+
+                  {/* Cost breakdown badges */}
+                  <td style={{ padding: '10px 20px', verticalAlign: 'middle' }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                      {data.rows.map(r => (
-                        <Badge key={r.id} color="#06B6D4">{r.name}: {fmt(toMonthly(r.amount, r.frequency))}</Badge>
+                      {row.breakdown.map((c, ci) => (
+                        <Badge key={ci} color="#06B6D4">{c.name}: {fmt(c.amount)}</Badge>
                       ))}
-                      {data.rows.length === 0 && <span style={{ color: MUTED, fontSize: 12 }}>General only</span>}
+                      {row.breakdown.length === 0 && <span style={{ color: MUTED, fontSize: 12 }}>General only</span>}
                     </div>
                   </td>
                 </tr>
@@ -599,12 +750,16 @@ export default function RunningCostsPage() {
   const [rows, setRows]               = useState<CostRow[]>([])
   const [totalSharingAccounts, setTotalSharingAccounts] = useState(0)
   const [loading, setLoading]         = useState(true)
+  const [autoPopulating, setAutoPopulating]   = useState(false)
+  const [modelPlatforms, setModelPlatforms]   = useState<Record<string, string[]>>({})
 
   const now = new Date()
   const [viewYear,  setViewYear]  = useState(now.getFullYear())
   const [viewMonth, setViewMonth] = useState(now.getMonth())
+  const [viewMode,  setViewMode]  = useState<'month' | 'year'>('month')
 
   const isCurrentMonth = viewYear === now.getFullYear() && viewMonth === now.getMonth()
+  const isCurrentYear  = viewYear === now.getFullYear()
 
   const loadData = useCallback(async () => {
     const [costsRes, revRes] = await Promise.all([
@@ -626,6 +781,17 @@ export default function RunningCostsPage() {
     }
     // Fallback: if no revenue data yet, assume all 9 models × 2 platforms
     setTotalSharingAccounts(count > 0 ? count : MODELS.length * SHARING_PLATFORMS.length)
+
+    // Build modelPlatforms map: which SHARING_PLATFORMS each model has revenue data for
+    const modelPlatformsMap: Record<string, string[]> = {}
+    for (const [modelName, platforms] of Object.entries(revData)) {
+      const active = SHARING_PLATFORMS.filter(p => p in (platforms as Record<string, unknown>))
+      if (active.length > 0) {
+        const matched = MODELS.find(m => m.toLowerCase() === modelName.toLowerCase())
+        if (matched) modelPlatformsMap[matched] = active
+      }
+    }
+    setModelPlatforms(modelPlatformsMap)
     setLoading(false)
   }, [])
 
@@ -638,7 +804,11 @@ export default function RunningCostsPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     })
-    loadData()
+    // Only reload when cost_type changes (row needs to move between tables).
+    // For simple field edits (name, amount, model_name, tag etc.) the
+    // optimistic update is sufficient — calling loadData() here races with
+    // a still-in-flight API call and would reset the UI back to stale data.
+    if ('cost_type' in patch) loadData()
   }
 
   async function handleDelete(id: string) {
@@ -648,25 +818,47 @@ export default function RunningCostsPage() {
     loadData()
   }
 
-  // ── Filter rows for selected month ────────────────────────────────────────
-  // A cost applies to a month if its cost_date is on or before the last day of that month.
-  // For current month also respect the active flag.
-  const cutoff = lastDayOfMonth(viewYear, viewMonth)
-
+  // ── Filter rows for selected period (strict month or full year) ──────────
   const visibleRows = rows.filter(r => {
     const d = r.cost_date ? new Date(r.cost_date + 'T00:00:00') : new Date(r.created_at)
-    if (d > cutoff) return false
-    // For current month, honour active flag; for past months show all that existed
-    if (isCurrentMonth && !r.active) return false
-    return true
+    if (viewMode === 'year') {
+      return d >= new Date(viewYear, 0, 1, 0, 0, 0) && d <= new Date(viewYear, 11, 31, 23, 59, 59)
+    }
+    return d >= firstDayOfMonth(viewYear, viewMonth) && d <= lastDayOfMonth(viewYear, viewMonth)
   })
 
-  const generalRows  = visibleRows.filter(r => r.cost_type === 'general')
-  const modelRows    = visibleRows.filter(r => r.cost_type === 'model')
+  const generalRows = visibleRows.filter(r => r.cost_type === 'general')
+  const modelRows   = visibleRows.filter(r => r.cost_type === 'model')
 
-  // All rows for the table (incl inactive for editing if current month)
-  const allGeneralRows = rows.filter(r => r.cost_type === 'general')
-  const allModelRows   = rows.filter(r => r.cost_type === 'model')
+  // ── Auto-populate: Fixed costs from previous month ─────────────────────────
+  const prevMonth = viewMonth === 0 ? 11 : viewMonth - 1
+  const prevYear  = viewMonth === 0 ? viewYear - 1 : viewYear
+  const prevMonthFixed = rows.filter(r => {
+    if ((r.tag ?? 'fixed') !== 'fixed' || r.cost_type !== 'general') return false
+    const d = r.cost_date ? new Date(r.cost_date + 'T00:00:00') : new Date(r.created_at)
+    return d >= firstDayOfMonth(prevYear, prevMonth) && d <= lastDayOfMonth(prevYear, prevMonth)
+  })
+  const currentFixedCount = generalRows.filter(r => (r.tag ?? 'fixed') === 'fixed').length
+  const showAutoPopulate = viewMode === 'month' && currentFixedCount === 0 && prevMonthFixed.length > 0
+
+  async function applyRecurringCosts() {
+    setAutoPopulating(true)
+    const dateStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-01`
+    for (const cost of prevMonthFixed) {
+      await fetch('/api/running-costs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: cost.name, amount: cost.amount,
+          cost_type: cost.cost_type, model_name: cost.model_name,
+          frequency: cost.frequency, notes: cost.notes,
+          cost_date: dateStr, tag: 'fixed',
+        }),
+      })
+    }
+    setAutoPopulating(false)
+    loadData()
+  }
 
   // ── Calculations ─────────────────────────────────────────────────────────
   const generalMonthly = generalRows.reduce((s, r) => s + toMonthly(r.amount, r.frequency), 0)
@@ -685,12 +877,35 @@ export default function RunningCostsPage() {
           </p>
         </div>
 
-        {/* Month navigator */}
-        <MonthNavigator
-          year={viewYear}
-          month={viewMonth}
-          onChange={(y, m) => { setViewYear(y); setViewMonth(m) }}
-        />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          {/* Month / Year toggle */}
+          <div style={{ display: 'flex', border: '1px solid ' + BORDER, borderRadius: 8, overflow: 'hidden' }}>
+            {(['month', 'year'] as const).map(m => (
+              <button key={m} onClick={() => setViewMode(m)} style={{
+                padding: '7px 16px', border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 700,
+                background: viewMode === m ? ORANGE : 'transparent',
+                color: viewMode === m ? '#fff' : MUTED,
+              }}>
+                {m === 'month' ? 'Month' : 'Year'}
+              </button>
+            ))}
+          </div>
+
+          {/* Month navigator (month mode) or year navigator (year mode) */}
+          {viewMode === 'month' ? (
+            <MonthNavigator year={viewYear} month={viewMonth} onChange={(y, m) => { setViewYear(y); setViewMonth(m) }} />
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <button onClick={() => setViewYear(y => y - 1)} style={{ background: '#1a1a1a', border: '1px solid ' + BORDER, borderRadius: 8, color: '#888', width: 34, height: 34, cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>‹</button>
+              <div style={{ textAlign: 'center', minWidth: 100 }}>
+                <div style={{ color: '#fff', fontSize: 17, fontWeight: 800 }}>{viewYear}</div>
+                {isCurrentYear && <div style={{ color: GREEN, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, marginTop: 2 }}>This Year</div>}
+              </div>
+              <button onClick={() => setViewYear(y => y + 1)} style={{ background: '#1a1a1a', border: '1px solid ' + BORDER, borderRadius: 8, color: '#888', width: 34, height: 34, cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>›</button>
+              {!isCurrentYear && <button onClick={() => setViewYear(now.getFullYear())} style={{ background: 'transparent', border: '1px solid ' + BORDER, borderRadius: 8, color: MUTED, fontSize: 11, fontWeight: 600, padding: '6px 12px', cursor: 'pointer' }}>Today</button>}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* ── Summary chips ── */}
@@ -702,17 +917,47 @@ export default function RunningCostsPage() {
         totalSharingAccounts={totalSharingAccounts}
       />
 
-      {/* ── Add form (only on current month view) ── */}
-      {isCurrentMonth && <AddCostForm onAdd={loadData} />}
+      {/* ── Add form ── */}
+      {viewMode === 'month' && (
+        <AddCostForm
+          onAdd={loadData}
+          defaultDate={`${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-01`}
+        />
+      )}
 
-      {!isCurrentMonth && (
+      {/* ── Auto-populate banner ── */}
+      {showAutoPopulate && (
         <div style={{
-          background: '#1a1200', border: '1px solid #3a2800', borderRadius: 10,
-          padding: '12px 18px', marginBottom: 24, display: 'flex', alignItems: 'center', gap: 10,
+          background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.3)',
+          borderRadius: 10, padding: '14px 20px', marginBottom: 24,
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap',
         }}>
-          <span style={{ color: '#F59E0B', fontSize: 13 }}>
-            📅 Viewing {MONTH_NAMES[viewMonth]} {viewYear} — costs active as of end of this month are shown.
-            Switch to current month to add or edit costs.
+          <div>
+            <p style={{ color: '#22C55E', fontSize: 13, fontWeight: 600, margin: '0 0 2px' }}>
+              🔁 {prevMonthFixed.length} fixed recurring costs found in {MONTH_NAMES[prevMonth]} {prevYear}
+            </p>
+            <p style={{ color: MUTED, fontSize: 12, margin: 0 }}>
+              Apply them to {MONTH_NAMES[viewMonth]} {viewYear} automatically?
+            </p>
+          </div>
+          <button
+            onClick={applyRecurringCosts}
+            disabled={autoPopulating}
+            style={{
+              background: '#22C55E', color: '#000', border: 'none', borderRadius: 8,
+              padding: '9px 20px', fontSize: 13, fontWeight: 700,
+              cursor: autoPopulating ? 'not-allowed' : 'pointer', opacity: autoPopulating ? 0.6 : 1, whiteSpace: 'nowrap',
+            }}
+          >
+            {autoPopulating ? 'Applying…' : `Apply ${prevMonthFixed.length} Fixed Costs`}
+          </button>
+        </div>
+      )}
+
+      {viewMode === 'year' && (
+        <div style={{ background: '#0d1219', border: '1px solid #1a2332', borderRadius: 10, padding: '12px 18px', marginBottom: 24 }}>
+          <span style={{ color: '#3B82F6', fontSize: 13 }}>
+            📊 Viewing full year {viewYear} — {visibleRows.length} total cost entries.
           </span>
         </div>
       )}
@@ -731,7 +976,7 @@ export default function RunningCostsPage() {
                 <h2 style={{ color: '#fff', fontSize: 15, fontWeight: 700, margin: 0 }}>General Running Costs</h2>
                 <p style={{ color: MUTED, fontSize: 12, margin: '4px 0 0' }}>
                   Divided equally across {totalSharingAccounts} OnlyFans Main + Fansly accounts
-                  {!isCurrentMonth && ` · ${generalRows.length} of ${allGeneralRows.length} active in ${MONTH_NAMES[viewMonth]}`}
+                  {generalRows.length > 0 && ` · ${generalRows.length} entries`}
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
@@ -747,7 +992,7 @@ export default function RunningCostsPage() {
             </div>
 
             <CostTable
-              rows={isCurrentMonth ? allGeneralRows : generalRows}
+              rows={generalRows}
               onUpdate={handleUpdate}
               onDelete={handleDelete}
               type="general"
@@ -764,7 +1009,7 @@ export default function RunningCostsPage() {
                 <h2 style={{ color: '#fff', fontSize: 15, fontWeight: 700, margin: 0 }}>Model-Specific Costs</h2>
                 <p style={{ color: MUTED, fontSize: 12, margin: '4px 0 0' }}>
                   Attributed directly to individual model expenses
-                  {!isCurrentMonth && ` · ${modelRows.length} of ${allModelRows.length} active in ${MONTH_NAMES[viewMonth]}`}
+                  {modelRows.length > 0 && ` · ${modelRows.length} entries`}
                 </p>
               </div>
               <div style={{ textAlign: 'right' }}>
@@ -774,15 +1019,15 @@ export default function RunningCostsPage() {
             </div>
 
             <CostTable
-              rows={isCurrentMonth ? allModelRows : modelRows}
+              rows={modelRows}
               onUpdate={handleUpdate}
               onDelete={handleDelete}
               type="model"
             />
           </div>
 
-          {/* ── Per-model breakdown ── */}
-          <ModelCostBreakdown rows={visibleRows} generalPerAccount={perAccount} />
+          {/* ── Per-account breakdown ── */}
+          <ModelCostBreakdown rows={visibleRows} generalPerAccount={perAccount} modelPlatforms={modelPlatforms} />
         </>
       )}
     </div>

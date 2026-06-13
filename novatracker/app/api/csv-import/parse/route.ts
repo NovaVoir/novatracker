@@ -13,6 +13,8 @@ const CREATOR_MAP: Record<string, string> = {
   'Mia Gray': 'Mia',
   'Julia Harper': 'Julia',
   'Luna Ivy': 'Luna',
+  'Rina': 'Rina',
+  'Yasmin Shami': 'Yasmin Shami',
 }
 
 function parseNum(val: unknown): number {

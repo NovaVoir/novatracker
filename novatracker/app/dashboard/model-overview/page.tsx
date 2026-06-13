@@ -50,15 +50,17 @@ type SalaryDeal = { type: 'salary'; amount: number }
 type Deal = SplitDeal | SalaryDeal
 
 const MODEL_DEALS: Record<string, Deal> = {
-  Lily:    { type: 'split',  ofMain: 0.50, of2nd: 0.50, fansly: 0.60 },
-  Emily:   { type: 'split',  ofMain: 0.50, of2nd: 0.50, fansly: 0.50 },
-  Sabrina: { type: 'salary', amount: 1050 },
-  Julia:   { type: 'salary', amount: 700  },
-  Yasmin:  { type: 'salary', amount: 1500 },
-  Mia:     { type: 'salary', amount: 1300 },
-  Olivia:  { type: 'salary', amount: 900  },
-  Rosa:    { type: 'salary', amount: 800  },
-  Luna:    { type: 'salary', amount: 1000 },
+  Lily:           { type: 'split',  ofMain: 0.50, of2nd: 0.50, fansly: 0.60 },
+  Emily:          { type: 'split',  ofMain: 0.50, of2nd: 0.50, fansly: 0.50 },
+  Sabrina:        { type: 'salary', amount: 1050 },
+  Julia:          { type: 'salary', amount: 700  },
+  Yasmin:         { type: 'salary', amount: 1500 },
+  Mia:            { type: 'salary', amount: 1300 },
+  Olivia:         { type: 'salary', amount: 900  },
+  Rosa:           { type: 'salary', amount: 800  },
+  Luna:           { type: 'salary', amount: 1000 },
+  Rina:           { type: 'salary', amount: 0    },
+  'Yasmin Shami': { type: 'salary', amount: 0    },
 }
 
 const PLATFORM_ORDER    = ['onlyfans_main', 'onlyfans_2nd', 'fansly'] as const

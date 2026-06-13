@@ -6,24 +6,44 @@ import { useRefreshKey } from '@/contexts/RefreshContext'
 // ── Constants ─────────────────────────────────────────────────────────────────
 const ORANGE  = '#FF6B00'
 const GREEN   = '#22C55E'
+const PURPLE  = '#A855F7'
+const BLUE    = '#3B82F6'
 const BG_PAGE = '#0d0d0d'
 const BG_CARD = '#111111'
 const BORDER  = '#1a1a1a'
 
 const MODELS = [
   'Sabrina', 'Emily', 'Julia', 'Lily', 'Luna',
-  'Mia', 'Olivia', 'Rosa', 'Yasmin',
+  'Mia', 'Olivia', 'Rosa', 'Yasmin', 'Rina', 'Yasmin Shami',
 ]
 
 const SLOTS = [
-  { index: 0, label: 'Pinned Post',  emoji: '📌', color: '#A855F7' },
-  { index: 1, label: 'Mass DM 1',    emoji: '💬', color: '#3B82F6' },
-  { index: 2, label: 'Mass DM 2',    emoji: '💬', color: '#3B82F6' },
-  { index: 3, label: 'Mass DM 3',    emoji: '💬', color: '#3B82F6' },
-  { index: 4, label: 'Story Post 1', emoji: '📸', color: ORANGE    },
-  { index: 5, label: 'Story Post 2', emoji: '📸', color: ORANGE    },
-  { index: 6, label: 'Story Post 3', emoji: '📸', color: ORANGE    },
-  { index: 7, label: 'Story Post 4', emoji: '📸', color: ORANGE    },
+  { index: 0, label: 'Pinned Post',  emoji: '📌', color: PURPLE },
+  { index: 1, label: 'Mass DM 1',    emoji: '💬', color: BLUE   },
+  { index: 2, label: 'Mass DM 2',    emoji: '💬', color: BLUE   },
+  { index: 3, label: 'Mass DM 3',    emoji: '💬', color: BLUE   },
+  { index: 4, label: 'Story Post 1', emoji: '📸', color: ORANGE },
+  { index: 5, label: 'Story Post 2', emoji: '📸', color: ORANGE },
+  { index: 6, label: 'Story Post 3', emoji: '📸', color: ORANGE },
+  { index: 7, label: 'Story Post 4', emoji: '📸', color: ORANGE },
+]
+
+// Maps slot index → caption type
+const SLOT_CAPTION_TYPE: Record<number, CaptionType> = {
+  0: 'pinned',
+  1: 'mass_dm',
+  2: 'mass_dm',
+  3: 'mass_dm',
+  4: 'story',
+  5: 'story',
+  6: 'story',
+  7: 'story',
+}
+
+const CAPTION_TYPES: { key: CaptionType; label: string; emoji: string; color: string; desc: string }[] = [
+  { key: 'story',   label: 'Story Caption',       emoji: '📸', color: ORANGE,  desc: 'Short & sweet — used for Story Post promos' },
+  { key: 'pinned',  label: 'Pinned Post Caption',  emoji: '📌', color: PURPLE,  desc: 'Used when pinning a post to the top of the feed' },
+  { key: 'mass_dm', label: 'Mass Message Caption', emoji: '💬', color: BLUE,    desc: 'Used for Mass DM promotions' },
 ]
 
 const ROTATION: number[][] = [
@@ -60,6 +80,9 @@ function getTodayPromoSlot(): number {
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────
+type CaptionType = 'story' | 'pinned' | 'mass_dm'
+type CaptionMap  = Record<string, Record<CaptionType, string>> // model → type → text
+
 interface Completion {
   date: string
   account_model: string
@@ -85,7 +108,7 @@ interface ModelLink {
   tracking_link: string
   label: string
 }
-type LinkMap = Record<string, ModelLink> // keyed by `${promoted_model}__${on_account}`
+type LinkMap = Record<string, ModelLink>
 
 const DAY_NAMES    = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday']
 const MONTH_NAMES  = ['January','February','March','April','May','June','July','August','September','October','November','December']
@@ -107,11 +130,12 @@ export default function InternalSwapsPage() {
   const todayStr = toDateStr(today)
   const cycleDay = getCycleDay(today)
 
-  const [section, setSection]         = useState<'swaps' | 'promo' | 'links'>('swaps')
+  const [section, setSection]         = useState<'swaps' | 'promo' | 'links' | 'captions'>('swaps')
   const [completions, setCompletions] = useState<CompMap>({})
   const [photos, setPhotos]           = useState<Record<string, string | null>>({})
   const [promoImages, setPromoImages] = useState<PromoMap>({})
   const [modelLinks, setModelLinks]   = useState<LinkMap>({})
+  const [captions, setCaptions]       = useState<CaptionMap>({})
   const [loading, setLoading]         = useState(true)
   const [apiError, setApiError]       = useState<string | null>(null)
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
@@ -119,7 +143,6 @@ export default function InternalSwapsPage() {
   const loadData = useCallback(() => {
     setLoading(true)
     Promise.all([
-      // Completions
       fetch(`/api/internal-swaps?date=${todayStr}`)
         .then(r => r.ok ? r.json() : Promise.reject(r))
         .then(j => {
@@ -129,7 +152,6 @@ export default function InternalSwapsPage() {
         })
         .catch(() => setApiError('Could not load today\'s data.')),
 
-      // Model photos
       fetch('/api/models')
         .then(r => r.ok ? r.json() : { models: [] })
         .then(j => {
@@ -139,7 +161,6 @@ export default function InternalSwapsPage() {
         })
         .catch(() => {}),
 
-      // Promo images
       Promise.all(
         MODELS.map(name =>
           fetch(`/api/promo-images?model_id=${encodeURIComponent(name)}`)
@@ -153,7 +174,6 @@ export default function InternalSwapsPage() {
         setPromoImages(map)
       }),
 
-      // Tracking links
       fetch('/api/model-links')
         .then(r => r.ok ? r.json() : [])
         .then((rows: ModelLink[]) => {
@@ -163,12 +183,22 @@ export default function InternalSwapsPage() {
         })
         .catch(() => {}),
 
+      fetch('/api/model-captions')
+        .then(r => r.ok ? r.json() : [])
+        .then((rows: { model: string; caption_type: CaptionType; caption_text: string }[]) => {
+          const map: CaptionMap = {} as CaptionMap
+          for (const row of rows) {
+            if (!map[row.model]) map[row.model] = { story: '', pinned: '', mass_dm: '' }
+            map[row.model][row.caption_type] = row.caption_text ?? ''
+          }
+          setCaptions(map)
+        })
+        .catch(() => {}),
+
     ]).finally(() => setLoading(false))
   }, [todayStr])
 
   const refreshKey = useRefreshKey()
-
-  // Initial load + re-run on any global DB change (Realtime / tab-focus / poll)
   useEffect(() => { loadData() }, [loadData, refreshKey])
 
   const save = useCallback((accountModel: string, slotIndex: number, patch: Partial<Completion>, immediate = false) => {
@@ -188,6 +218,13 @@ export default function InternalSwapsPage() {
     }, delay)
   }, [todayStr])
 
+  function updateCaption(model: string, type: CaptionType, text: string) {
+    setCaptions(prev => ({
+      ...prev,
+      [model]: { ...(prev[model] ?? { story: '', pinned: '', mass_dm: '' }), [type]: text },
+    }))
+  }
+
   function updatePromoImages(modelName: string, imgs: PromoImage[]) {
     setPromoImages(prev => ({ ...prev, [modelName]: imgs }))
   }
@@ -202,8 +239,15 @@ export default function InternalSwapsPage() {
   const pct        = totalSlots > 0 ? Math.round((doneCount / totalSlots) * 100) : 0
   const dateLabel  = `${DAY_NAMES[today.getDay()]}, ${today.getDate()} ${MONTH_NAMES[today.getMonth()]} ${today.getFullYear()}`
   const todaySlot  = getTodayPromoSlot()
-  const totalLinks  = MODELS.length * (MODELS.length - 1) // 9 × 8 = 72
+  const totalLinks  = MODELS.length * (MODELS.length - 1)
   const linksCount  = Object.values(modelLinks).filter(l => l.tracking_link).length
+
+  // Caption fill count
+  const captionsFilled = MODELS.reduce((n, m) => {
+    const mc = captions[m]
+    return n + (mc?.story ? 1 : 0) + (mc?.pinned ? 1 : 0) + (mc?.mass_dm ? 1 : 0)
+  }, 0)
+  const captionsTotal = MODELS.length * 3
 
   const tabBtn = (active: boolean): React.CSSProperties => ({
     padding: '8px 20px', borderRadius: 8, border: 'none', cursor: 'pointer',
@@ -249,7 +293,7 @@ export default function InternalSwapsPage() {
       <div style={{
         display: 'flex', gap: 4, padding: 4,
         background: '#111', border: `1px solid ${BORDER}`, borderRadius: 12,
-        width: 'fit-content', marginBottom: 20,
+        width: 'fit-content', marginBottom: 20, flexWrap: 'wrap',
       }}>
         <button style={tabBtn(section === 'swaps')} onClick={() => setSection('swaps')}>🔄 Swaps</button>
         <button style={tabBtn(section === 'promo')} onClick={() => setSection('promo')}>
@@ -268,11 +312,19 @@ export default function InternalSwapsPage() {
             {linksCount}/{totalLinks}
           </span>
         </button>
+        <button style={tabBtn(section === 'captions')} onClick={() => setSection('captions')}>
+          ✍️ Captions
+          <span style={{
+            marginLeft: 8, padding: '1px 7px', borderRadius: 999, fontSize: 10, fontWeight: 800,
+            background: captionsFilled === captionsTotal ? 'rgba(34,197,94,0.2)' : 'rgba(168,85,247,0.2)',
+            color: captionsFilled === captionsTotal ? GREEN : PURPLE,
+          }}>
+            {captionsFilled}/{captionsTotal}
+          </span>
+        </button>
       </div>
 
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* SWAPS                                                                 */}
-      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {/* ══════ SWAPS ══════ */}
       {section === 'swaps' && (
         <>
           <div style={{ background: BG_CARD, border: `1px solid ${BORDER}`, borderRadius: 12, padding: '16px 20px', marginBottom: 24 }}>
@@ -313,6 +365,7 @@ export default function InternalSwapsPage() {
                     photos={photos}
                     promoImages={promoImages}
                     modelLinks={modelLinks}
+                    captions={captions}
                     todaySlot={todaySlot}
                     onSave={save}
                   />
@@ -323,18 +376,19 @@ export default function InternalSwapsPage() {
         </>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* PROMO IMAGES                                                          */}
-      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {/* ══════ PROMO IMAGES ══════ */}
       {section === 'promo' && (
         <PromoImagesSection promoImages={promoImages} todaySlot={todaySlot} onUpdate={updatePromoImages} />
       )}
 
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* TRACKING LINKS                                                        */}
-      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {/* ══════ TRACKING LINKS ══════ */}
       {section === 'links' && (
         <TrackingLinksSection modelLinks={modelLinks} photos={photos} onUpdate={updateModelLink} />
+      )}
+
+      {/* ══════ CAPTIONS ══════ */}
+      {section === 'captions' && (
+        <CaptionsSection captions={captions} photos={photos} onUpdate={updateCaption} />
       )}
     </div>
   )
@@ -359,29 +413,38 @@ function ModelAvatar({ name, photoUrl, size = 32 }: { name: string; photoUrl: st
 // ── Account Table ─────────────────────────────────────────────────────────────
 function AccountTable({
   model, accountIdx, cycleDay, completions, accountDone, accountComplete,
-  photos, promoImages, modelLinks, todaySlot, onSave,
+  photos, promoImages, modelLinks, captions, todaySlot, onSave,
 }: {
   model: string; accountIdx: number; cycleDay: number
   completions: CompMap; accountDone: number; accountComplete: boolean
   photos: Record<string, string | null>
-  promoImages: PromoMap; modelLinks: LinkMap; todaySlot: number
+  promoImages: PromoMap; modelLinks: LinkMap; captions: CaptionMap; todaySlot: number
   onSave: (accountModel: string, slotIndex: number, patch: Partial<Completion>, immediate?: boolean) => void
 }) {
   const [linkDrafts, setLinkDrafts] = useState<Record<number, string>>({})
+  const [copiedSlot, setCopiedSlot] = useState<number | null>(null)
 
-  // Sync drafts — prefer saved completion, fall back to stored tracking link
   useEffect(() => {
     const drafts: Record<number, string> = {}
     for (const slot of SLOTS) {
       const comp       = completions[`${model}_${slot.index}`]
       const promoted   = getPromotedModel(MODELS.indexOf(model), slot.index, cycleDay)
-      // Key: promoted model → on this model's account
       const storedLink = modelLinks[`${promoted}__${model}`]?.tracking_link ?? ''
       drafts[slot.index] = comp?.promo_link || storedLink
     }
     setLinkDrafts(drafts)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, modelLinks])
+
+  function copyCaption(slotIndex: number, promotedModel: string) {
+    const captType = SLOT_CAPTION_TYPE[slotIndex]
+    const text = captions[promotedModel]?.[captType] ?? ''
+    if (!text) return
+    navigator.clipboard.writeText(text).then(() => {
+      setCopiedSlot(slotIndex)
+      setTimeout(() => setCopiedSlot(s => s === slotIndex ? null : s), 2000)
+    }).catch(() => {})
+  }
 
   const thStyle: React.CSSProperties = {
     padding: '9px 16px', fontSize: 10, fontWeight: 700, color: '#555',
@@ -415,6 +478,7 @@ function AccountTable({
             <th style={{ ...thStyle, width: 130 }}>Promoting</th>
             <th style={{ ...thStyle, width: 80, textAlign: 'center' }}>Today&apos;s Promo</th>
             <th style={thStyle}>Promo Content Link</th>
+            <th style={{ ...thStyle, width: 80, textAlign: 'center' }}>Caption</th>
             <th style={{ ...thStyle, width: 72, textAlign: 'center' }}>Done</th>
           </tr>
         </thead>
@@ -429,9 +493,14 @@ function AccountTable({
             const promotedImgs = promoImages[promoted] ?? []
             const todayImg     = promotedImgs.find(img => img.slot_index === todaySlot)
 
-            // Is this link auto-filled from the stored tracking link (not manually edited)?
-            const storedLink  = modelLinks[`${promoted}__${model}`]?.tracking_link ?? ''
+            const storedLink   = modelLinks[`${promoted}__${model}`]?.tracking_link ?? ''
             const isAutoFilled = !comp?.promo_link && !!storedLink && linkDrafts[slot.index] === storedLink
+
+            // Caption availability for this slot
+            const captType    = SLOT_CAPTION_TYPE[slot.index]
+            const captionText = captions[promoted]?.[captType] ?? ''
+            const hasCap      = !!captionText
+            const isCopied    = copiedSlot === slot.index
 
             return (
               <tr key={slot.index} style={{
@@ -477,7 +546,7 @@ function AccountTable({
                   )}
                 </td>
 
-                {/* Promo link — auto-filled or manual */}
+                {/* Promo link */}
                 <td style={{ padding: '6px 12px' }}>
                   <div style={{ position: 'relative' }}>
                     <input
@@ -510,6 +579,41 @@ function AccountTable({
                   </div>
                 </td>
 
+                {/* Caption copy button */}
+                <td style={{ padding: '6px 16px', textAlign: 'center' }}>
+                  <button
+                    onClick={() => copyCaption(slot.index, promoted)}
+                    disabled={!hasCap}
+                    title={hasCap ? `Copy ${CAPTION_TYPES.find(c => c.key === captType)?.label} for ${promoted}` : `No ${captType} caption saved for ${promoted} yet`}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 5,
+                      padding: '5px 10px', borderRadius: 6, cursor: hasCap ? 'pointer' : 'not-allowed',
+                      background: isCopied
+                        ? 'rgba(34,197,94,0.15)'
+                        : hasCap
+                          ? `rgba(${captType === 'pinned' ? '168,85,247' : captType === 'mass_dm' ? '59,130,246' : '255,107,0'},0.12)`
+                          : '#1a1a1a',
+                      border: `1px solid ${isCopied ? 'rgba(34,197,94,0.3)' : hasCap ? `rgba(${captType === 'pinned' ? '168,85,247' : captType === 'mass_dm' ? '59,130,246' : '255,107,0'},0.25)` : '#222'}`,
+                      color: isCopied ? GREEN : hasCap ? (captType === 'pinned' ? PURPLE : captType === 'mass_dm' ? BLUE : ORANGE) : '#333',
+                      fontSize: 11, fontWeight: 700, transition: 'all 0.15s', flexShrink: 0,
+                    }}
+                  >
+                    {isCopied ? (
+                      <>
+                        <svg width="11" height="11" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd"/></svg>
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                        </svg>
+                        {hasCap ? 'Copy' : '—'}
+                      </>
+                    )}
+                  </button>
+                </td>
+
                 {/* Done */}
                 <td style={{ padding: '10px 16px', textAlign: 'center' }}>
                   <button
@@ -538,6 +642,234 @@ function AccountTable({
   )
 }
 
+// ── Captions Section ──────────────────────────────────────────────────────────
+function CaptionsSection({ captions, photos, onUpdate }: {
+  captions: CaptionMap
+  photos: Record<string, string | null>
+  onUpdate: (model: string, type: CaptionType, text: string) => void
+}) {
+  const [activeModel, setActiveModel] = useState(MODELS[0])
+  const [saving, setSaving]   = useState<Record<string, boolean>>({})
+  const [saved, setSaved]     = useState<Record<string, boolean>>({})
+  const [copied, setCopied]   = useState<Record<string, boolean>>({})
+  const [drafts, setDrafts]   = useState<Record<string, string>>({})
+  const [error, setError]     = useState<string | null>(null)
+
+  // Sync drafts when captions or activeModel changes
+  useEffect(() => {
+    const next: Record<string, string> = {}
+    for (const ct of CAPTION_TYPES) {
+      const key = `${activeModel}__${ct.key}`
+      next[key] = captions[activeModel]?.[ct.key] ?? ''
+    }
+    setDrafts(prev => ({ ...prev, ...next }))
+  }, [activeModel, captions])
+
+  async function saveCaption(model: string, type: CaptionType) {
+    const key  = `${model}__${type}`
+    const text = drafts[key] ?? ''
+    setSaving(prev => ({ ...prev, [key]: true }))
+    setError(null)
+
+    const res = await fetch('/api/model-captions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, caption_type: type, caption_text: text }),
+    })
+    setSaving(prev => ({ ...prev, [key]: false }))
+
+    if (!res.ok) { const j = await res.json(); setError(j.error ?? 'Save failed'); return }
+    onUpdate(model, type, text)
+    setSaved(prev => ({ ...prev, [key]: true }))
+    setTimeout(() => setSaved(prev => ({ ...prev, [key]: false })), 2500)
+  }
+
+  function copyCaption(model: string, type: CaptionType) {
+    const key  = `${model}__${type}`
+    const text = drafts[key] ?? captions[model]?.[type] ?? ''
+    if (!text) return
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(prev => ({ ...prev, [key]: true }))
+      setTimeout(() => setCopied(prev => ({ ...prev, [key]: false })), 2000)
+    }).catch(() => {})
+  }
+
+  // Count filled captions for this model
+  const modelFilled = CAPTION_TYPES.filter(ct => captions[activeModel]?.[ct.key]).length
+
+  return (
+    <div>
+      {/* Header */}
+      <div style={{ marginBottom: 20 }}>
+        <h2 style={{ color: '#fff', fontSize: 18, fontWeight: 800, margin: '0 0 6px' }}>Promo Captions</h2>
+        <p style={{ color: '#555', fontSize: 13, margin: 0 }}>
+          Write up 3 caption variations per model — story, pinned post and mass message. These will appear as copy buttons on the Swaps tab so your assistant can grab the right caption for each promo.
+        </p>
+      </div>
+
+      {error && (
+        <div style={{ padding: '10px 16px', borderRadius: 8, marginBottom: 16, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#EF4444', fontSize: 13 }}>
+          {error}
+        </div>
+      )}
+
+      {/* Model tabs */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 24 }}>
+        {MODELS.map(m => {
+          const filled  = CAPTION_TYPES.filter(ct => captions[m]?.[ct.key]).length
+          const isActive = m === activeModel
+          return (
+            <button key={m} onClick={() => { setActiveModel(m); setError(null) }} style={{
+              padding: '7px 14px', borderRadius: 8, cursor: 'pointer',
+              border: `1px solid ${isActive ? PURPLE : '#333'}`,
+              background: isActive ? 'rgba(168,85,247,0.12)' : 'transparent',
+              color: isActive ? PURPLE : '#666', fontSize: 13, fontWeight: 600,
+              display: 'flex', alignItems: 'center', gap: 7,
+            }}>
+              <ModelAvatar name={m} photoUrl={photos[m]} size={18} />
+              {m}
+              <span style={{
+                fontSize: 10, fontWeight: 800, padding: '1px 6px', borderRadius: 999,
+                background: filled === 3 ? 'rgba(34,197,94,0.2)' : 'rgba(168,85,247,0.15)',
+                color: filled === 3 ? GREEN : '#aaa',
+              }}>
+                {filled}/3
+              </span>
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Caption cards */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+        <ModelAvatar name={activeModel} photoUrl={photos[activeModel]} size={38} />
+        <div>
+          <p style={{ color: '#fff', fontSize: 16, fontWeight: 800, margin: 0 }}>{activeModel}</p>
+          <p style={{ color: '#555', fontSize: 12, margin: '2px 0 0' }}>{modelFilled}/3 captions saved</p>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {CAPTION_TYPES.map(ct => {
+          const key       = `${activeModel}__${ct.key}`
+          const draft     = drafts[key] ?? ''
+          const isSaving  = saving[key]
+          const isSaved   = saved[key]
+          const isCopied  = copied[key]
+          const hasSaved  = !!captions[activeModel]?.[ct.key]
+          const charCount = draft.length
+
+          return (
+            <div key={ct.key} style={{
+              background: BG_CARD,
+              border: `1px solid ${hasSaved ? ct.color + '30' : BORDER}`,
+              borderRadius: 14, overflow: 'hidden',
+              boxShadow: hasSaved ? `0 0 0 1px ${ct.color}18` : 'none',
+            }}>
+              {/* Card header */}
+              <div style={{
+                padding: '14px 20px', borderBottom: `1px solid ${BORDER}`,
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                background: ct.color + '08',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{
+                    width: 34, height: 34, borderRadius: 8, flexShrink: 0,
+                    background: ct.color + '18', border: `1px solid ${ct.color}35`,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: 17,
+                  }}>
+                    {ct.emoji}
+                  </div>
+                  <div>
+                    <p style={{ color: '#fff', fontSize: 14, fontWeight: 800, margin: 0 }}>{ct.label}</p>
+                    <p style={{ color: '#555', fontSize: 11, margin: '2px 0 0' }}>{ct.desc}</p>
+                  </div>
+                </div>
+                {hasSaved && (
+                  <span style={{
+                    fontSize: 10, fontWeight: 700, color: ct.color,
+                    background: ct.color + '18', border: `1px solid ${ct.color}30`,
+                    borderRadius: 999, padding: '3px 10px',
+                  }}>✓ Saved</span>
+                )}
+              </div>
+
+              {/* Textarea */}
+              <div style={{ padding: '16px 20px' }}>
+                <textarea
+                  value={draft}
+                  placeholder={`Write the ${ct.label.toLowerCase()} for ${activeModel} here...`}
+                  rows={ct.key === 'story' ? 3 : 5}
+                  onChange={e => setDrafts(prev => ({ ...prev, [key]: e.target.value }))}
+                  style={{
+                    width: '100%', background: '#0d0d0d',
+                    border: `1px solid ${draft ? ct.color + '35' : '#222'}`,
+                    borderRadius: 10, padding: '12px 14px',
+                    color: '#fff', fontSize: 14, lineHeight: 1.6,
+                    outline: 'none', resize: 'vertical', boxSizing: 'border-box',
+                    fontFamily: 'inherit', transition: 'border-color 0.15s',
+                  }}
+                  onFocus={e => (e.currentTarget.style.borderColor = ct.color + '70')}
+                  onBlur={e => (e.currentTarget.style.borderColor = draft ? ct.color + '35' : '#222')}
+                />
+              </div>
+
+              {/* Footer bar */}
+              <div style={{
+                padding: '10px 20px 14px', display: 'flex', alignItems: 'center',
+                justifyContent: 'space-between', gap: 12,
+              }}>
+                <span style={{ color: '#444', fontSize: 11 }}>{charCount} characters</span>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {/* Copy button */}
+                  <button
+                    onClick={() => copyCaption(activeModel, ct.key)}
+                    disabled={!draft}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 6,
+                      padding: '7px 16px', borderRadius: 8, cursor: draft ? 'pointer' : 'not-allowed',
+                      background: isCopied ? 'rgba(34,197,94,0.15)' : draft ? '#1a1a1a' : '#131313',
+                      border: `1px solid ${isCopied ? 'rgba(34,197,94,0.3)' : '#2a2a2a'}`,
+                      color: isCopied ? GREEN : draft ? '#aaa' : '#333',
+                      fontSize: 12, fontWeight: 700, transition: 'all 0.15s',
+                    }}
+                  >
+                    {isCopied ? (
+                      <><svg width="12" height="12" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd"/></svg>Copied!</>
+                    ) : (
+                      <><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>Copy</>
+                    )}
+                  </button>
+
+                  {/* Save button */}
+                  <button
+                    onClick={() => saveCaption(activeModel, ct.key)}
+                    disabled={isSaving || !draft}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 6,
+                      padding: '7px 20px', borderRadius: 8,
+                      cursor: isSaving || !draft ? 'not-allowed' : 'pointer',
+                      background: isSaved ? 'rgba(34,197,94,0.15)' : draft ? ct.color : '#1a1a1a',
+                      border: `1px solid ${isSaved ? 'rgba(34,197,94,0.3)' : draft ? ct.color : '#222'}`,
+                      color: isSaved ? GREEN : '#fff',
+                      fontSize: 12, fontWeight: 800, transition: 'all 0.15s',
+                      opacity: isSaving || !draft ? 0.5 : 1,
+                    }}
+                  >
+                    {isSaving ? '…' : isSaved ? '✓ Saved' : 'Save'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 // ── Tracking Links Section ────────────────────────────────────────────────────
 function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
   modelLinks: LinkMap
@@ -545,8 +877,6 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
   onUpdate: (link: ModelLink) => void
 }) {
   const [activeModel, setActiveModel] = useState(MODELS[0])
-
-  // Drafts keyed by `${promotedModel}__${onAccount}`
   const [drafts, setDrafts] = useState<Record<string, string>>(() => {
     const d: Record<string, string> = {}
     for (const pm of MODELS) {
@@ -562,7 +892,6 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
   const [saved,  setSaved]  = useState<Record<string, boolean>>({})
   const [error,  setError]  = useState<string | null>(null)
 
-  // Sync drafts when modelLinks arrive from fetch
   useEffect(() => {
     setDrafts(prev => {
       const next = { ...prev }
@@ -581,12 +910,7 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
     const res = await fetch('/api/model-links', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        promoted_model: promotedModel,
-        on_account: onAccount,
-        tracking_link: drafts[key] ?? '',
-        label: '',
-      }),
+      body: JSON.stringify({ promoted_model: promotedModel, on_account: onAccount, tracking_link: drafts[key] ?? '', label: '' }),
     })
     const json = await res.json()
     setSaving(prev => ({ ...prev, [key]: false }))
@@ -603,14 +927,13 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
     await Promise.all(accounts.map(acc => saveLink(promotedModel, acc)))
   }
 
-  const otherModels = MODELS.filter(m => m !== activeModel)
+  const otherModels    = MODELS.filter(m => m !== activeModel)
   const filledForActive = otherModels.filter(acc => drafts[`${activeModel}__${acc}`]).length
-  const totalLinks = MODELS.length * (MODELS.length - 1)
-  const filledTotal = Object.values(drafts).filter(Boolean).length
+  const totalLinks     = MODELS.length * (MODELS.length - 1)
+  const filledTotal    = Object.values(drafts).filter(Boolean).length
 
   return (
     <div>
-      {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h2 style={{ color: '#fff', fontSize: 18, fontWeight: 800, margin: '0 0 4px' }}>Tracking Links</h2>
@@ -629,7 +952,6 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
         </div>
       )}
 
-      {/* Info banner */}
       <div style={{ padding: '12px 18px', borderRadius: 10, marginBottom: 20, background: 'rgba(255,107,0,0.06)', border: '1px solid rgba(255,107,0,0.15)', display: 'flex', gap: 12, alignItems: 'flex-start' }}>
         <span style={{ fontSize: 18, flexShrink: 0 }}>💡</span>
         <p style={{ color: '#888', fontSize: 13, margin: 0, lineHeight: 1.6 }}>
@@ -637,7 +959,6 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
         </p>
       </div>
 
-      {/* Model selector tabs — which model's links are we editing */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 20 }}>
         {MODELS.map(m => {
           const filled = MODELS.filter(acc => acc !== m && drafts[`${m}__${acc}`]).length
@@ -664,38 +985,30 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
         })}
       </div>
 
-      {/* Per-account link rows */}
       <div style={{ background: BG_CARD, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden', marginBottom: 16 }}>
-        {/* Card header */}
         <div style={{ padding: '14px 20px', borderBottom: `1px solid ${BORDER}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <ModelAvatar name={activeModel} photoUrl={photos[activeModel]} size={32} />
             <div>
               <p style={{ color: '#fff', fontSize: 14, fontWeight: 700, margin: 0 }}>{activeModel}&apos;s tracking links</p>
-              <p style={{ color: '#555', fontSize: 12, margin: '2px 0 0' }}>
-                {filledForActive}/8 links saved · one unique link per account
-              </p>
+              <p style={{ color: '#555', fontSize: 12, margin: '2px 0 0' }}>{filledForActive}/8 links saved · one unique link per account</p>
             </div>
           </div>
           <button
             onClick={() => saveAllForModel(activeModel)}
-            style={{
-              padding: '8px 18px', borderRadius: 8, border: 'none', cursor: 'pointer',
-              background: ORANGE, color: '#fff', fontSize: 12, fontWeight: 800,
-            }}
+            style={{ padding: '8px 18px', borderRadius: 8, border: 'none', cursor: 'pointer', background: ORANGE, color: '#fff', fontSize: 12, fontWeight: 800 }}
           >
             Save all for {activeModel}
           </button>
         </div>
 
-        {/* One row per account */}
         {otherModels.map((account, i) => {
-          const key       = `${activeModel}__${account}`
-          const val       = drafts[key] ?? ''
-          const isSaving  = saving[key]
-          const isSaved   = saved[key]
-          const hasLink   = !!val
-          const isLast    = i === otherModels.length - 1
+          const key      = `${activeModel}__${account}`
+          const val      = drafts[key] ?? ''
+          const isSaving = saving[key]
+          const isSaved  = saved[key]
+          const hasLink  = !!val
+          const isLast   = i === otherModels.length - 1
 
           return (
             <div key={account} style={{
@@ -703,7 +1016,6 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
               borderBottom: isLast ? 'none' : `1px solid ${BORDER}`,
               background: hasLink ? 'rgba(255,107,0,0.02)' : 'transparent',
             }}>
-              {/* Account label */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: 130, flexShrink: 0 }}>
                 <ModelAvatar name={account} photoUrl={photos[account]} size={26} />
                 <div>
@@ -712,7 +1024,6 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
                 </div>
               </div>
 
-              {/* Link input */}
               <input
                 type="url"
                 value={val}
@@ -729,14 +1040,12 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
                 onBlur={e => (e.currentTarget.style.borderColor = hasLink ? 'rgba(255,107,0,0.3)' : '#222')}
               />
 
-              {/* Saved indicator */}
               {hasLink && !isSaving && (
                 <svg width="14" height="14" viewBox="0 0 20 20" fill={isSaved ? GREEN : '#333'} style={{ flexShrink: 0, transition: 'fill 0.2s' }}>
                   <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd"/>
                 </svg>
               )}
 
-              {/* Save button */}
               <button
                 onClick={() => saveLink(activeModel, account)}
                 disabled={isSaving}
