@@ -183,10 +183,10 @@ export async function POST(request: NextRequest) {
     .single()
 
   if (existing) {
-    // Update totals + crypto address only — leave paid untouched
+    // Update totals, crypto address, and team (in case row was imported without team) — leave paid untouched
     await sb
       .from('staff_weekly_pay')
-      .update({ total_pay: weekTotal, crypto_address: crypto_address ?? null })
+      .update({ total_pay: weekTotal, crypto_address: crypto_address ?? null, team: teamType })
       .eq('id', existing.id)
   } else {
     // New record
