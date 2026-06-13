@@ -446,38 +446,25 @@ function StaffCostSummary({ records, viewYear, viewMonth }: {
   viewYear: number
   viewMonth: number
 }) {
-  const monthKey  = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
-  const thisMonth = records.filter(r => r.month_key === monthKey)
-  const byStaff: Record<string, { total: number; team: string | null }> = {}
+  const monthKey     = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
+  const thisMonth    = records.filter(r => r.month_key === monthKey)
+  const totalMonthly = thisMonth.reduce((s, r) => s + (r.total_pay ?? 0), 0)
 
-  for (const r of thisMonth) {
-    if (!byStaff[r.staff_name]) byStaff[r.staff_name] = { total: 0, team: r.team }
-    byStaff[r.staff_name].total += r.total_pay ?? 0
-  }
-
-  const totalMonthly = Object.values(byStaff).reduce((s, v) => s + v.total, 0)
   if (totalMonthly === 0) return null
 
   return (
-    <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 12, overflow: 'hidden', marginBottom: 20 }}>
-      <div style={{ padding: '14px 20px', borderBottom: '1px solid ' + BORDER, background: '#0d0d0d', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div>
-          <h3 style={{ color: '#fff', fontSize: 14, fontWeight: 700, margin: 0 }}>Staff Cost — {MONTH_FULL[viewMonth]} {viewYear}</h3>
-          <p style={{ color: MUTED, fontSize: 12, margin: '3px 0 0' }}>Total staff pay this calendar month</p>
-        </div>
-        <div style={{ textAlign: 'right' }}>
-          <div style={{ color: MUTED, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8 }}>Monthly Total</div>
-          <div style={{ color: RED, fontSize: 20, fontWeight: 800 }}>{fmt(totalMonthly)}</div>
-        </div>
+    <div style={{
+      background: CARD, border: '1px solid ' + BORDER, borderRadius: 12,
+      padding: '20px 24px', marginBottom: 20,
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16,
+    }}>
+      <div>
+        <p style={{ color: MUTED, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, margin: 0 }}>
+          Total Staff Cost — {MONTH_FULL[viewMonth]} {viewYear}
+        </p>
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: '14px 20px' }}>
-        {Object.entries(byStaff).sort((a, b) => b[1].total - a[1].total).map(([name, v]) => (
-          <div key={name} style={{ background: CARD2, border: '1px solid ' + BORDER, borderRadius: 8, padding: '8px 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ color: '#fff', fontSize: 13, fontWeight: 600 }}>{name}</span>
-            {v.team && <span style={{ color: MUTED, fontSize: 11 }}>{v.team}</span>}
-            <span style={{ color: ORANGE, fontSize: 13, fontWeight: 700, fontFamily: 'monospace' }}>{fmt(v.total)}</span>
-          </div>
-        ))}
+      <div style={{ color: RED, fontSize: 32, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -1 }}>
+        {fmt(totalMonthly)}
       </div>
     </div>
   )
