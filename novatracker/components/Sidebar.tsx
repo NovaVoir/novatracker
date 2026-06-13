@@ -244,8 +244,8 @@ export default function Sidebar() {
     <aside style={{
       width: 220,
       height: '100vh',
-      background: '#0d0d0d',
-      borderRight: '1px solid #1a1a1a',
+      background: '#000000',
+      borderRight: '1px solid #111',
       display: 'flex',
       flexDirection: 'column',
       position: 'fixed',
@@ -253,7 +253,7 @@ export default function Sidebar() {
       left: 0,
       zIndex: 50,
     }}>
-      <div style={{ padding: '16px 20px', borderBottom: '1px solid #1a1a1a' }}>
+      <div style={{ padding: '16px 20px', borderBottom: '1px solid #111' }}>
         <img src="/logo.png" alt="NovaVoir" style={{ width: '100%', maxWidth: 160, display: 'block' }} />
       </div>
 
@@ -324,13 +324,13 @@ export default function Sidebar() {
               )
             })}
             {si < arr.length - 1 && (
-              <div style={{ margin: '8px 20px', borderTop: '1px solid #1a1a1a' }} />
+              <div style={{ margin: '8px 20px', borderTop: '1px solid #111' }} />
             )}
           </div>
         ))}
       </nav>
 
-      <div style={{ padding: '16px 20px', borderTop: '1px solid #1a1a1a' }}>
+      <div style={{ padding: '16px 20px', borderTop: '1px solid #111' }}>
         <button
           onClick={handleLogout}
           style={{
