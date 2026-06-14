@@ -38,6 +38,8 @@ interface WeeklyPay {
   week_number: number | null
   year: number | null
   total_pay: number
+  deductions: number | null
+  deduction_note: string | null
   crypto_address: string | null
   paid: boolean
   month_key: string | null
@@ -124,6 +126,8 @@ function parseWeeklyRow(row: Record<string, string>): Omit<WeeklyPay, 'id'> | nu
     team:            row[teamKey] ?? null,
     payment_method:  row[payKey] ?? 'Crypto',
     total_pay:       parseMoney(row[totalPayKey] ?? '0'),
+    deductions:      null,
+    deduction_note:  null,
     crypto_address:  row[cryptoKey] ?? null,
     paid:            parseBool(row[paidKey] ?? ''),
     month_key:       row[monthKey] ?? null,
@@ -448,7 +452,7 @@ function StaffCostSummary({ records, viewYear, viewMonth }: {
 }) {
   const monthKey     = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
   const thisMonth    = records.filter(r => r.month_key === monthKey)
-  const totalMonthly = thisMonth.reduce((s, r) => s + (r.total_pay ?? 0), 0)
+  const totalMonthly = thisMonth.reduce((s, r) => s + (r.total_pay ?? 0) - (r.deductions ?? 0), 0)
 
   if (totalMonthly === 0) return null
 
@@ -493,6 +497,11 @@ function PaySummary({
   const [confirmDelete, setConfirmDelete]   = useState<string | null>(null)
   const [copiedAddr, setCopiedAddr]         = useState<string | null>(null)
   const [selectedWeek, setSelectedWeek]     = useState<number | null>(null)
+  // Deduction state
+  const [deductId, setDeductId]             = useState<string | null>(null)
+  const [deductAmt, setDeductAmt]           = useState('')
+  const [deductNote, setDeductNote]         = useState('')
+  const [deductSaving, setDeductSaving]     = useState(false)
 
   const monthKey     = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
   const allStaff     = [...new Set(records.map(r => r.staff_name))].sort()
@@ -506,8 +515,10 @@ function PaySummary({
     return true
   })
 
-  const monthTotal  = monthRecords.reduce((s, r) => s + (r.total_pay ?? 0), 0)
-  const monthUnpaid = monthRecords.filter(r => !r.paid).reduce((s, r) => s + (r.total_pay ?? 0), 0)
+  const netPay = (r: WeeklyPay) => (r.total_pay ?? 0) - (r.deductions ?? 0)
+
+  const monthTotal  = monthRecords.reduce((s, r) => s + netPay(r), 0)
+  const monthUnpaid = monthRecords.filter(r => !r.paid).reduce((s, r) => s + netPay(r), 0)
 
   // Collect distinct week numbers from filtered records, earliest first
   const weekNums = [...new Set(filtered.map(r => r.week_number).filter((n): n is number => n !== null))].sort((a, b) => a - b)
@@ -552,6 +563,30 @@ function PaySummary({
       setCopiedAddr(id)
       setTimeout(() => setCopiedAddr(a => a === id ? null : a), 2000)
     }).catch(() => {})
+  }
+
+  function openDeduct(r: WeeklyPay) {
+    setDeductId(r.id)
+    setDeductAmt(r.deductions ? String(r.deductions) : '')
+    setDeductNote(r.deduction_note ?? '')
+  }
+
+  async function saveDeduction(r: WeeklyPay) {
+    const amount = parseFloat(deductAmt) || 0
+    setDeductSaving(true)
+    const res = await fetch('/api/staff-pay', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: r.id, deductions: amount, deduction_note: deductNote || null }),
+    })
+    setDeductSaving(false)
+    if (res.ok) {
+      onTogglePaid(r.id, r.paid) // trigger re-render via parent state update
+      // Optimistic update
+      setDeductId(null)
+      // Signal parent to reload
+      window.dispatchEvent(new Event('staff-pay-refresh'))
+    }
   }
 
   if (records.length === 0) {
@@ -604,8 +639,8 @@ function PaySummary({
         <div style={{ padding: '0 24px', borderBottom: '1px solid ' + BORDER, background: '#0d0d0d', display: 'flex', gap: 0, overflowX: 'auto' }}>
           {weekNums.map(weekNum => {
             const wr       = filtered.filter(r => r.week_number === weekNum)
-            const wTotal   = wr.reduce((s, r) => s + (r.total_pay ?? 0), 0)
-            const wUnpaid  = wr.filter(r => !r.paid).reduce((s, r) => s + (r.total_pay ?? 0), 0)
+            const wTotal   = wr.reduce((s, r) => s + netPay(r), 0)
+            const wUnpaid  = wr.filter(r => !r.paid).reduce((s, r) => s + netPay(r), 0)
             const wYear    = wr[0]?.year ?? viewYear
             const dr       = weekDateRange(wYear, weekNum)
             const isActive = weekNum === activeWeek
@@ -651,8 +686,8 @@ function PaySummary({
         ) : activeWeek === null ? null : (() => {
           const weekNum   = activeWeek
           const weekRecords = filtered.filter(r => r.week_number === weekNum)
-          const weekTotal   = weekRecords.reduce((s, r) => s + (r.total_pay ?? 0), 0)
-          const weekUnpaid  = weekRecords.filter(r => !r.paid).reduce((s, r) => s + (r.total_pay ?? 0), 0)
+          const weekTotal   = weekRecords.reduce((s, r) => s + netPay(r), 0)
+          const weekUnpaid  = weekRecords.filter(r => !r.paid).reduce((s, r) => s + netPay(r), 0)
           const weekYear    = weekRecords[0]?.year ?? viewYear
           const dateRange   = weekDateRange(weekYear, weekNum)
 
@@ -715,6 +750,9 @@ function PaySummary({
                       const isDeleting   = deleting === r.id
                       const isCopied     = copiedAddr === r.id
 
+                      const hasDeduction  = (r.deductions ?? 0) > 0
+                      const isDeducting   = deductId === r.id
+
                       return (
                         <tr key={r.id} style={{ borderBottom: i < weekRecords.length - 1 ? '1px solid ' + BORDER : 'none', background: i % 2 === 0 ? 'transparent' : CARD2, opacity: isDeleting ? 0.4 : 1, transition: 'opacity 0.2s' }}>
 
@@ -743,11 +781,63 @@ function PaySummary({
                             )}
                           </td>
 
-                          {/* Total pay — big and prominent */}
+                          {/* Total pay + optional deduction */}
                           <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                            <span style={{ color: ORANGE, fontSize: 20, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -0.5 }}>
-                              {fmt(r.total_pay)}
-                            </span>
+                            {isDeducting ? (
+                              /* Inline deduction form */
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end', minWidth: 200 }}>
+                                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                  <span style={{ color: RED, fontSize: 13, fontWeight: 700 }}>−$</span>
+                                  <input
+                                    type="number" min="0" step="0.01" autoFocus
+                                    value={deductAmt}
+                                    onChange={e => setDeductAmt(e.target.value)}
+                                    placeholder="0.00"
+                                    style={{ width: 80, background: '#0d0d0d', border: `1px solid ${RED}66`, borderRadius: 6, color: '#fff', fontSize: 13, padding: '4px 8px', outline: 'none', textAlign: 'right', fontFamily: 'monospace' }}
+                                  />
+                                </div>
+                                <input
+                                  type="text"
+                                  value={deductNote}
+                                  onChange={e => setDeductNote(e.target.value)}
+                                  placeholder="Reason (optional)"
+                                  style={{ width: '100%', background: '#0d0d0d', border: '1px solid #2a2a2a', borderRadius: 6, color: '#aaa', fontSize: 11, padding: '4px 8px', outline: 'none' }}
+                                />
+                                <div style={{ display: 'flex', gap: 6 }}>
+                                  <button onClick={() => setDeductId(null)} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #333', background: 'transparent', color: MUTED, fontSize: 11, cursor: 'pointer' }}>Cancel</button>
+                                  <button onClick={() => saveDeduction(r)} disabled={deductSaving} style={{ padding: '4px 10px', borderRadius: 6, border: 'none', background: RED, color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
+                                    {deductSaving ? '…' : 'Save'}
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
+                                {/* Earned amount */}
+                                <span style={{ color: hasDeduction ? MUTED : ORANGE, fontSize: hasDeduction ? 14 : 20, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -0.5, textDecoration: hasDeduction ? 'line-through' : 'none' }}>
+                                  {fmt(r.total_pay)}
+                                </span>
+                                {/* Deduction line */}
+                                {hasDeduction && (
+                                  <span style={{ color: RED, fontSize: 11, fontWeight: 700, fontFamily: 'monospace' }}>
+                                    −{fmt(r.deductions ?? 0)} deduction
+                                  </span>
+                                )}
+                                {/* Net pay */}
+                                {hasDeduction && (
+                                  <span style={{ color: ORANGE, fontSize: 18, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -0.5 }}>
+                                    {fmt(netPay(r))}
+                                  </span>
+                                )}
+                                {/* Deduction note */}
+                                {hasDeduction && r.deduction_note && (
+                                  <span style={{ color: MUTED, fontSize: 10 }}>{r.deduction_note}</span>
+                                )}
+                                {/* Edit deduction button */}
+                                <button onClick={() => openDeduct(r)} style={{ marginTop: 2, padding: '2px 8px', borderRadius: 5, border: `1px solid ${hasDeduction ? RED + '55' : '#2a2a2a'}`, background: 'transparent', color: hasDeduction ? RED : '#444', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}>
+                                  {hasDeduction ? '✎ Edit deduction' : '+ Deduct'}
+                                </button>
+                              </div>
+                            )}
                           </td>
 
                           {/* Crypto address — full + copy button */}

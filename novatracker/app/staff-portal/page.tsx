@@ -31,6 +31,8 @@ interface WeeklyPay {
   week_number: number
   week_label: string
   total_pay: number
+  deductions: number | null
+  deduction_note: string | null
   paid: boolean
 }
 
@@ -388,8 +390,9 @@ export default function StaffPortalPage() {
 
           {/* ── Pay Summary ── */}
           {weeklyPay.length > 0 && (() => {
-            const unpaid = weeklyPay.filter(w => !w.paid)
-            const totalOwed = unpaid.reduce((s, w) => s + w.total_pay, 0)
+            const netPay   = (w: WeeklyPay) => w.total_pay - (w.deductions ?? 0)
+            const unpaid   = weeklyPay.filter(w => !w.paid)
+            const totalOwed = unpaid.reduce((s, w) => s + netPay(w), 0)
             return (
               <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden', marginBottom: 20 }}>
                 <div style={{ padding: '16px 20px', borderBottom: `1px solid ${BORDER}`, background: '#0d0d0d', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -415,12 +418,13 @@ export default function StaffPortalPage() {
                 {/* Week-by-week rows */}
                 <div>
                   {weeklyPay.map((w, i) => {
-                    const isLast = i === weeklyPay.length - 1
+                    const isLast       = i === weeklyPay.length - 1
+                    const hasDeduction = (w.deductions ?? 0) > 0
                     return (
                       <div key={w.id} style={{
                         padding: '14px 20px',
                         borderBottom: isLast ? 'none' : `1px solid ${BORDER}`,
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                        display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12,
                         background: !w.paid && i === 0 ? `${ORANGE}05` : 'transparent',
                       }}>
                         <div>
@@ -431,13 +435,31 @@ export default function StaffPortalPage() {
                             {w.week_label?.split('|')[1]?.trim() ?? `${w.year} week ${w.week_number}`}
                           </p>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                          <p style={{
-                            color: w.paid ? GREEN : ORANGE,
-                            fontSize: 20, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -0.5, margin: 0,
-                          }}>
-                            {fmt(w.total_pay)}
-                          </p>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
+                          <div style={{ textAlign: 'right' }}>
+                            {/* Earned (struck through if deduction) */}
+                            {hasDeduction && (
+                              <p style={{ color: MUTED, fontSize: 12, fontFamily: 'monospace', margin: '0 0 2px', textDecoration: 'line-through' }}>
+                                {fmt(w.total_pay)}
+                              </p>
+                            )}
+                            {/* Deduction line in red */}
+                            {hasDeduction && (
+                              <p style={{ color: RED, fontSize: 12, fontWeight: 700, fontFamily: 'monospace', margin: '0 0 2px' }}>
+                                −{fmt(w.deductions ?? 0)} deduction
+                                {w.deduction_note && (
+                                  <span style={{ color: MUTED, fontWeight: 400, marginLeft: 4 }}>({w.deduction_note})</span>
+                                )}
+                              </p>
+                            )}
+                            {/* Net / total pay */}
+                            <p style={{
+                              color: w.paid ? GREEN : ORANGE,
+                              fontSize: 20, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -0.5, margin: 0,
+                            }}>
+                              {fmt(netPay(w))}
+                            </p>
+                          </div>
                           <span style={{
                             background: w.paid ? `${GREEN}20` : `${ORANGE}18`,
                             border: `1px solid ${w.paid ? GREEN : ORANGE}44`,
