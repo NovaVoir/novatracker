@@ -1,0 +1,8 @@
+{
+  "framework": "nextjs",
+  "alias": [
+    "novavoir-app-nova-voir.vercel.app",
+    "novahome-apply.vercel.app",
+    "novahome-staff.vercel.app"
+  ]
+}
