@@ -1,0 +1,17 @@
+{
+  "name": "NovaTracker",
+  "short_name": "NovaTracker",
+  "description": "Command centre dashboard for NovaVoir agency",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "icons": [
+    {
+      "src": "/app-icon.png",
+      "sizes": "1254x1254",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
