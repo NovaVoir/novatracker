@@ -42,3 +42,22 @@ export async function POST(request: NextRequest) {
   if (error) return Response.json({ error: error.message }, { status: 500 })
   return Response.json({ model: data }, { status: 201 })
 }
+
+export async function PUT(request: NextRequest) {
+  const sb = getSupabase()
+  const body = await request.json()
+  const { id, ...rest } = body
+  const { data, error } = await sb.from('models').update(rest).eq('id', id).select().single()
+  if (error) return Response.json({ error: error.message }, { status: 500 })
+
+  // If photo_url was updated, sync it to all other entries with the same name
+  if (rest.photo_url && data?.name) {
+    await sb.from('models')
+      .update({ photo_url: rest.photo_url })
+      .eq('name', data.name)
+      .neq('id', id)
+      .is('photo_url', null)
+  }
+
+  return Response.json({ model: data })
+}

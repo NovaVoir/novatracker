@@ -41,7 +41,7 @@ function Sparkline({ points, color }: { points: number[]; color: string }) {
   )
 }
 
-const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin', 'Rina', 'Yasmin Shami']
+const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin', 'Rina', 'Yasmin Shami', 'Madison', 'Rose', 'Ami', 'Amira', 'Rosie']
 
 interface TrackingRow {
   id: number
@@ -51,6 +51,9 @@ interface TrackingRow {
   clicks: number
   subs_received: number
   subs_agreed_receive: number
+  subs_delivered?: number
+  subs_updated_at?: string | null
+  swap_partner?: string | null
   subscription_cvr: string | null
   amount_spent: number
   earnings: number
@@ -170,6 +173,7 @@ export default function AssignedLinksPage({ theme }: { theme: PageTheme }) {
     speed: r.start_date
       ? r.subs_received / Math.max(1, differenceInDays(new Date(), new Date(r.start_date)))
       : 0,
+    profit: theme.type === 'paidgg' ? (Number(r.earnings ?? 0) - Number(r.amount_spent ?? 0)) : Number(r.profit ?? 0),
   }))
 
   const filtered = modelFilter === 'All' ? withSpeed : withSpeed.filter(r => r.model === modelFilter)
@@ -391,6 +395,7 @@ export default function AssignedLinksPage({ theme }: { theme: PageTheme }) {
                   {isPaidGG && <SortTh label="Deal" col={null} right />}
                   <SortTh label="Clicks" col="clicks" right />
                   <SortTh label="Subs" col="subs_received" right />
+                  {theme.type === 'swap' && <SortTh label="Subs Given" col={null} right />}
                   {isPaidGG && <SortTh label="Progress" col={null} />}
                   {isPaidGG ? <SortTh label="GG Cost" col="amount_spent" right /> : <SortTh label="Promo Cost" col="amount_spent" right />}
                   <SortTh label="Earnings" col="earnings" right />
@@ -409,7 +414,7 @@ export default function AssignedLinksPage({ theme }: { theme: PageTheme }) {
               </thead>
               <tbody>
                 {sorted.map((row, i) => {
-                  const profitNum = isPaidGG ? (row.earnings - row.amount_spent) : Number(row.profit ?? 0)
+                  const profitNum = row.profit
                   return (
                     <tr key={row.id} style={{ borderBottom: i < sorted.length - 1 ? '1px solid #1a1a1a' : 'none' }}>
                       <td style={{ padding: '10px 14px', minWidth: 180, maxWidth: 260 }}>
@@ -458,6 +463,32 @@ export default function AssignedLinksPage({ theme }: { theme: PageTheme }) {
 
                       <td style={{ padding: '10px 14px', color: '#aaa', textAlign: 'right', fontFamily: 'monospace' }}>{row.clicks ?? 0}</td>
                       <td style={{ padding: '10px 14px', color: '#fff', textAlign: 'right', fontFamily: 'monospace', fontWeight: 700 }}>{row.subs_received ?? 0}</td>
+
+                      {/* Subs Given — swap type only, pulled from swaps table via tracking_link */}
+                      {theme.type === 'swap' && (
+                        <td style={{ padding: '10px 14px', textAlign: 'right' }}>
+                          {(row.subs_delivered ?? 0) > 0 ? (
+                            <div>
+                              <span style={{ color: '#22C55E', fontFamily: 'monospace', fontWeight: 700 }}>{row.subs_delivered}</span>
+                              {row.subs_updated_at && (
+                                <div style={{ fontSize: 10, color: '#444', marginTop: 2 }}>
+                                  {(() => {
+                                    const diff = Date.now() - new Date(row.subs_updated_at).getTime()
+                                    const mins = Math.floor(diff / 60000)
+                                    if (mins < 1) return 'just now'
+                                    if (mins < 60) return `${mins}m ago`
+                                    const hrs = Math.floor(mins / 60)
+                                    if (hrs < 24) return `${hrs}h ago`
+                                    return `${Math.floor(hrs / 24)}d ago`
+                                  })()}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span style={{ color: '#333', fontSize: 11 }}>—</span>
+                          )}
+                        </td>
+                      )}
 
                       {/* Progress bar, paidgg only */}
                       {isPaidGG && (

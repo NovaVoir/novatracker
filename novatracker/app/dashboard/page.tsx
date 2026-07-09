@@ -1,51 +1,37 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
+import { MODEL_NAMES, MODEL_COLORS as MODEL_COLOUR_MAP } from '@/lib/models.config'
 import {
   Chart as ChartJS,
   CategoryScale, LinearScale, PointElement, LineElement,
-  ArcElement, Filler, Tooltip, Legend,
+  ArcElement, Filler, Tooltip, Legend, BarElement, BarController,
 } from 'chart.js'
-import { Line, Doughnut } from 'react-chartjs-2'
+import { Line, Doughnut, Bar } from 'react-chartjs-2'
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, ArcElement, Filler, Tooltip, Legend)
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, ArcElement, Filler, Tooltip, Legend, BarElement, BarController)
 
-const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin', 'Rina', 'Yasmin Shami'] as const
-type ModelName = typeof MODELS[number]
+const MODELS = MODEL_NAMES as unknown as readonly string[]
+type ModelName = string
 type Period = 'day' | 'week' | 'month'
 type HeroView = 'yesterday' | 'day' | 'week' | 'month' | 'last_month' | 'predict'
 
-const MODEL_COLOURS: Record<string, string> = {
-  Sabrina:      '#FF6B00',
-  Emily:        '#3B82F6',
-  Julia:        '#22C55E',
-  Lily:         '#A855F7',
-  Luna:         '#F59E0B',
-  Mia:          '#EF4444',
-  Olivia:       '#06B6D4',
-  Rosa:         '#EC4899',
-  Yasmin:       '#84CC16',
-  Rina:         '#14B8A6',
-  'Yasmin Shami': '#F43F5E',
-}
+const MODEL_COLOURS: Record<string, string> = MODEL_COLOUR_MAP
 
-interface GGDeal { package_price: number; start_date: string | null; created_at: string }
+interface GGDeal { package_price: number; sale_date: string | null; created_at: string }
 
-// Return the date string to use for period-bucketing a GG deal
-function ggDate(d: GGDeal) { return d.start_date ?? d.created_at.slice(0, 10) }
-
+function ggDate(d: GGDeal) { return d.sale_date ?? d.created_at.slice(0, 10) }
 function ggRevForRange(deals: GGDeal[], from: string, to: string) {
   return deals.filter(d => { const dt = ggDate(d); return dt >= from && dt <= to })
               .reduce((s, d) => s + Number(d.package_price), 0)
 }
-
-// Compute date ranges once — reused below
 function todayStr()          { return new Date().toISOString().slice(0, 10) }
 function yesterdayStr()      { const d = new Date(); d.setDate(d.getDate()-1); return d.toISOString().slice(0, 10) }
 function weekStartStr()      { const d = new Date(); d.setDate(d.getDate() - (d.getDay() === 0 ? 6 : d.getDay()-1)); return d.toISOString().slice(0, 10) }
 function monthStartStr()     { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-01` }
 function lastMonthStartStr() { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth()-1); return d.toISOString().slice(0,10) }
-function lastMonthEndStr()   { const d = new Date(); d.setDate(0); return d.toISOString().slice(0,10) }  // day 0 = last day of prev month
+function lastMonthEndStr()   { const d = new Date(); d.setDate(0); return d.toISOString().slice(0,10) }
+
 
 interface RevenueRow {
   date: string
@@ -74,7 +60,7 @@ const fmtDec = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDig
 export default function RevenueDashboard() {
   const [period, setPeriod] = useState<Period>('month')
   const [model, setModel] = useState<ModelName | 'all'>('all')
-  const [platforms, setPlatforms] = useState<string[]>(['onlyfans_main', 'onlyfans_2nd', 'fansly'])
+  const [platforms, setPlatforms] = useState<string[]>(['onlyfans_1st', 'onlyfans_2nd', 'fansly_1st'])
   const [isNet, setIsNet] = useState(false)
   const [data, setData] = useState<ApiResponse | null>(null)
   const [yesterdayData, setYesterdayData] = useState<RevenueRow[]>([])
@@ -87,6 +73,22 @@ export default function RevenueDashboard() {
   const [error, setError] = useState<string | null>(null)
   const [showGG, setShowGG] = useState(false)
   const [ggDeals, setGgDeals] = useState<GGDeal[]>([])
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'done' | 'error'>('idle')
+  const [lastSynced, setLastSynced] = useState<Date | null>(null)
+  const [syncLabel, setSyncLabel] = useState<string>('')
+  const [fanslySyncStatus, setFanslySyncStatus] = useState<'idle' | 'syncing' | 'done' | 'error'>('idle')
+  const [fanslyProgress, setFanslyProgress] = useState(0)   // 0-100
+  const [ofProgress,     setOfProgress]     = useState(0)   // 0-100 (timer-animated)
+  const [modelsOpen, setModelsOpen] = useState(false)
+
+  type DashTab = 'overview' | 'creator_reports'
+  const [dashTab, setDashTab] = useState<DashTab>('overview')
+  // Creator Reports date range — default: first of current month → today
+  const [crFrom, setCrFrom] = useState(() => new Date().toISOString().slice(0, 7) + '-01')
+  const [crTo, setCrTo] = useState(() => new Date().toISOString().slice(0, 10))
+  const [crRows, setCrRows] = useState<RevenueRow[]>([])
+  const [crLoading, setCrLoading] = useState(false)
+  const [crClickDetail, setCrClickDetail] = useState<{ date: string; platformLabel: string; value: number; color: string } | null>(null)
 
   const apply = isNet ? 0.8 : 1
 
@@ -124,19 +126,132 @@ export default function RevenueDashboard() {
       .catch(() => {})
   }, [])
 
+  // Auto-sync from Infloww on load if >20 min since last sync
+  const syncRevenue = useCallback(async (manual = false) => {
+    const THRESHOLD = 20 * 60 * 1000
+    const storedStr = localStorage.getItem('infloww_last_revenue_sync')
+    const stored    = storedStr ? new Date(storedStr) : null
+    if (!manual && stored && Date.now() - stored.getTime() < THRESHOLD) {
+      setLastSynced(stored)
+      return
+    }
+    setSyncStatus('syncing')
+    setOfProgress(5)
+    // Animate progress bar while waiting for Infloww API
+    let pct = 5
+    const ticker = setInterval(() => {
+      pct = Math.min(90, pct + Math.random() * 8)
+      setOfProgress(Math.round(pct))
+    }, 800)
+    try {
+      const res  = await fetch('/api/infloww/sync-revenue?days=5')
+      const json = await res.json()
+      clearInterval(ticker)
+      if (json.error) throw new Error(json.error)
+      const now = new Date()
+      localStorage.setItem('infloww_last_revenue_sync', now.toISOString())
+      setLastSynced(now)
+      setOfProgress(100)
+      setSyncStatus('done')
+      await fetchData()
+      setTimeout(() => { setSyncStatus('idle'); setOfProgress(0) }, 3000)
+    } catch {
+      clearInterval(ticker)
+      setOfProgress(0)
+      setSyncStatus('error')
+      setTimeout(() => setSyncStatus('idle'), 4000)
+    }
+  }, [fetchData])
+
+  useEffect(() => { syncRevenue() }, [syncRevenue])
+
+  const syncFansly = useCallback(async () => {
+    setFanslySyncStatus('syncing')
+    setFanslyProgress(0)
+    const syncStartedAt = Date.now()
+    try {
+      const res = await fetch('http://localhost:3001/sync', { signal: AbortSignal.timeout(5000) })
+      if (!res.ok) {
+        setFanslySyncStatus('error')
+        setFanslyProgress(0)
+        setTimeout(() => setFanslySyncStatus('idle'), 4000)
+        return
+      }
+      await new Promise(r => setTimeout(r, 3000))
+      const deadline = setTimeout(() => {
+        clearInterval(poll)
+        setFanslySyncStatus('error')
+        setFanslyProgress(0)
+        setTimeout(() => setFanslySyncStatus('idle'), 4000)
+      }, 15 * 60 * 1000)
+      const poll = setInterval(async () => {
+        try {
+          const [statusRes, progressRes] = await Promise.all([
+            fetch('http://localhost:3001/status',   { signal: AbortSignal.timeout(3000) }),
+            fetch('http://localhost:3001/progress', { signal: AbortSignal.timeout(3000) }),
+          ])
+          const statusJson   = await statusRes.json()
+          const progressJson = await progressRes.json()
+          // Update progress bar based on models processed
+          if (progressJson.total > 0) {
+            setFanslyProgress(Math.min(95, Math.round((progressJson.current / progressJson.total) * 100)))
+          } else if (progressJson.current > 0) {
+            // Total not known yet — use estimated 15 accounts
+            setFanslyProgress(Math.min(95, Math.round((progressJson.current / 15) * 100)))
+          }
+          const lastRunMs = statusJson.lastRun ? new Date(statusJson.lastRun).getTime() : 0
+          if (!statusJson.isRunning && lastRunMs > syncStartedAt) {
+            clearTimeout(deadline)
+            clearInterval(poll)
+            setFanslyProgress(100)
+            setFanslySyncStatus('done')
+            await fetchData()
+            setTimeout(() => { setFanslySyncStatus('idle'); setFanslyProgress(0) }, 4000)
+          }
+        } catch {
+          // Status check failed — keep polling
+        }
+      }, 5000)
+    } catch {
+      setFanslySyncStatus('error')
+      setFanslyProgress(0)
+      setTimeout(() => setFanslySyncStatus('idle'), 4000)
+    }
+  }, [fetchData])
+
+  // Update "X min ago" label every minute
+  useEffect(() => {
+    function updateLabel() {
+      if (!lastSynced) { setSyncLabel(''); return }
+      const mins = Math.floor((Date.now() - lastSynced.getTime()) / 60000)
+      setSyncLabel(mins < 1 ? 'just now' : `${mins}m ago`)
+    }
+    updateLabel()
+    const t = setInterval(updateLabel, 60000)
+    return () => clearInterval(t)
+  }, [lastSynced])
+
+  useEffect(() => {
+    if (dashTab !== 'creator_reports') return
+    setCrLoading(true)
+    fetch(`/api/revenue?from=${crFrom}&to=${crTo}&model=all&platforms=onlyfans_1st,onlyfans_2nd,fansly_1st`)
+      .then(r => r.json())
+      .then(d => { setCrRows(d.rows ?? []); setCrLoading(false) })
+      .catch(() => setCrLoading(false))
+  }, [crFrom, crTo, dashTab])
+
   const heroRows = heroView === 'yesterday' ? yesterdayData
     : heroView === 'day'        ? todayData
     : heroView === 'week'       ? weekData
     : heroView === 'last_month' ? lastMonthData
     : monthData
 
-  // GG raw revenue for the currently selected hero time window
   const ggHeroRaw = showGG ? (
-    heroView === 'yesterday'  ? ggRevForRange(ggDeals, yesterdayStr(),    yesterdayStr())  :
-    heroView === 'day'        ? ggRevForRange(ggDeals, todayStr(),         todayStr())      :
-    heroView === 'week'       ? ggRevForRange(ggDeals, weekStartStr(),     todayStr())      :
-    heroView === 'last_month' ? ggRevForRange(ggDeals, lastMonthStartStr(), lastMonthEndStr()) :
-                                ggRevForRange(ggDeals, monthStartStr(),    todayStr())
+    heroView === 'yesterday'  ? ggRevForRange(ggDeals, yesterdayStr(),     yesterdayStr())     :
+    heroView === 'day'        ? ggRevForRange(ggDeals, todayStr(),          todayStr())         :
+    heroView === 'week'       ? ggRevForRange(ggDeals, weekStartStr(),      todayStr())         :
+    heroView === 'last_month' ? ggRevForRange(ggDeals, lastMonthStartStr(), lastMonthEndStr())  :
+                                ggRevForRange(ggDeals, monthStartStr(),     todayStr())
   ) : 0
 
   const heroEarnings = (heroRows.reduce((s, r) => s + r.total_earnings_gross, 0) + ggHeroRaw) * apply
@@ -150,10 +265,13 @@ export default function RevenueDashboard() {
   const dayOfMonth = now.getDate()
   const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
   const daysRemaining = daysInMonth - dayOfMonth
-  // GG revenue for the month-to-date window (used in prediction)
   const ggMonthRaw = showGG ? ggRevForRange(ggDeals, monthStartStr(), todayStr()) : 0
+  const ggTodayRaw = showGG ? ggRevForRange(ggDeals, todayStr(), todayStr()) : 0
   const mtdEarnings = (monthData.reduce((s, r) => s + r.total_earnings_gross, 0) + ggMonthRaw) * apply
-  const dailyAvg = dayOfMonth > 0 ? mtdEarnings / dayOfMonth : 0
+  const todayEarningsRaw = todayData.reduce((s, r) => s + r.total_earnings_gross, 0)
+  const completedDays = Math.max(dayOfMonth - 1, 1)
+  const mtdExcludingToday = ((monthData.reduce((s, r) => s + r.total_earnings_gross, 0) - todayEarningsRaw) + (ggMonthRaw - ggTodayRaw)) * apply
+  const dailyAvg = mtdExcludingToday / completedDays
   const predictedTotal = dailyAvg * daysInMonth
   const monthProgress = Math.round((dayOfMonth / daysInMonth) * 100)
 
@@ -164,11 +282,10 @@ export default function RevenueDashboard() {
   const rows = data?.rows ?? []
   const trendRows = data?.trendRows ?? []
 
-  // GG revenue for the period selector window (day/week/month)
   const ggPeriodRaw = showGG ? (
-    period === 'day'   ? ggRevForRange(ggDeals, todayStr(),     todayStr())    :
-    period === 'week'  ? ggRevForRange(ggDeals, weekStartStr(),  todayStr())   :
-                         ggRevForRange(ggDeals, monthStartStr(), todayStr())
+    period === 'day'  ? ggRevForRange(ggDeals, todayStr(),    todayStr())   :
+    period === 'week' ? ggRevForRange(ggDeals, weekStartStr(), todayStr())  :
+                        ggRevForRange(ggDeals, monthStartStr(), todayStr())
   ) : 0
 
   const totalEarnings = (rows.reduce((s, r) => s + r.total_earnings_gross, 0) + ggPeriodRaw) * apply
@@ -249,7 +366,7 @@ export default function RevenueDashboard() {
   } else {
     const byPlatform: Record<string, number> = {}
     rows.forEach(r => { byPlatform[r.platform] = (byPlatform[r.platform] ?? 0) + r.total_earnings_gross * apply })
-    const platLabel = (p: string) => p === 'onlyfans_main' ? 'OnlyFans Main' : p === 'onlyfans_2nd' ? 'OnlyFans 2nd' : p
+    const platLabel = (p: string) => p === 'onlyfans_1st' ? 'OnlyFans' : p === 'onlyfans_2nd' ? 'OnlyFans (Will)' : p === 'fansly_1st' ? 'Fansly' : p
     const entries = Object.entries(byPlatform).sort((a, b) => b[1] - a[1])
     donutLabels = entries.map(([p]) => platLabel(p))
     donutValues = entries.map(([, v]) => v)
@@ -406,15 +523,58 @@ export default function RevenueDashboard() {
         )}
       </div>
 
+      {/* Tab bar */}
+      <div style={{ display: 'flex', gap: 0, marginBottom: 24, borderBottom: '1px solid #1e1e1e' }}>
+        {([['overview', 'Overview'], ['creator_reports', 'Creator Reports']] as const).map(([key, label]) => (
+          <button key={key} onClick={() => setDashTab(key)} style={{
+            padding: '10px 20px', border: 'none', background: 'transparent', cursor: 'pointer',
+            fontSize: 14, fontWeight: dashTab === key ? 700 : 400,
+            color: dashTab === key ? '#FF6B00' : '#666',
+            borderBottom: `2px solid ${dashTab === key ? '#FF6B00' : 'transparent'}`,
+            transition: 'all 0.15s', marginBottom: -1,
+          }}>{label}</button>
+        ))}
+      </div>
+
+      {dashTab === 'overview' && (
+      <>
       {/* Controls */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginBottom: 28 }}>
 
-        {/* Model pills */}
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button onClick={() => setModel('all')} style={pillBtn(model === 'all')}>All Models</button>
-          {MODELS.map(m => (
-            <button key={m} onClick={() => setModel(m)} style={pillBtn(model === m)}>{m}</button>
-          ))}
+        {/* Model dropdown */}
+        <div style={{ position: 'relative' }}>
+          <button
+            onClick={() => setModelsOpen(o => !o)}
+            style={{
+              padding: '6px 14px', borderRadius: 999, border: 'none', cursor: 'pointer', fontSize: 13,
+              background: model !== 'all' ? '#FF6B00' : '#1a1a1a',
+              color: model !== 'all' ? '#fff' : '#888',
+              display: 'flex', alignItems: 'center', gap: 6,
+            }}
+          >
+            {model === 'all' ? 'All Models' : model}
+            <span style={{ fontSize: 10, opacity: 0.7 }}>{modelsOpen ? '▲' : '▼'}</span>
+          </button>
+          {modelsOpen && (
+            <div style={{
+              position: 'absolute', top: '110%', left: 0, zIndex: 100,
+              background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 10,
+              padding: '6px 0', minWidth: 160, boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+            }}>
+              <button onClick={() => { setModel('all'); setModelsOpen(false) }} style={{
+                display: 'block', width: '100%', textAlign: 'left', padding: '8px 16px',
+                border: 'none', background: model === 'all' ? 'rgba(255,107,0,0.15)' : 'transparent',
+                color: model === 'all' ? '#FF6B00' : '#aaa', cursor: 'pointer', fontSize: 13,
+              }}>All Models</button>
+              {MODELS.map(m => (
+                <button key={m} onClick={() => { setModel(m); setModelsOpen(false) }} style={{
+                  display: 'block', width: '100%', textAlign: 'left', padding: '8px 16px',
+                  border: 'none', background: model === m ? 'rgba(255,107,0,0.15)' : 'transparent',
+                  color: model === m ? '#FF6B00' : '#aaa', cursor: 'pointer', fontSize: 13,
+                }}>{m}</button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Period toggle */}
@@ -429,15 +589,20 @@ export default function RevenueDashboard() {
         {/* Platform pills */}
         <div style={{ display: 'flex', gap: 6 }}>
           {[
-            { id: 'onlyfans_main', label: 'OnlyFans' },
-            { id: 'onlyfans_2nd', label: 'OnlyFans 2nd' },
-            { id: 'fansly', label: 'Fansly' },
+            { id: 'onlyfans_1st', label: 'OnlyFans',       logo: '/onlyfans-logo.png' },
+            { id: 'onlyfans_2nd', label: 'OnlyFans (Will)', logo: '/onlyfans-logo.png' },
+            { id: 'fansly_1st',   label: 'Fansly',          logo: '/fansly-logo.png'  },
           ].map(pl => (
             <button key={pl.id} onClick={() => togglePlatform(pl.id)} style={{
               padding: '6px 14px', borderRadius: 999, border: `1px solid ${platforms.includes(pl.id) ? '#FF6B00' : '#333'}`,
               cursor: 'pointer', fontSize: 13, background: platforms.includes(pl.id) ? 'rgba(255,107,0,0.1)' : 'transparent',
               color: platforms.includes(pl.id) ? '#FF6B00' : '#555',
-            }}>{pl.label}</button>
+              display: 'flex', alignItems: 'center', gap: 6,
+            }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={pl.logo} alt={pl.label} width={14} height={14} style={{ objectFit: 'contain', opacity: platforms.includes(pl.id) ? 1 : 0.4 }} />
+              {pl.label}
+            </button>
           ))}
           {/* GG Selling toggle */}
           <button onClick={() => setShowGG(prev => !prev)} style={{
@@ -455,6 +620,92 @@ export default function RevenueDashboard() {
         <div style={{ display: 'flex', border: '1px solid #222', borderRadius: 8, overflow: 'hidden', marginLeft: 'auto' }}>
           <button onClick={() => setIsNet(false)} style={segBtn(!isNet)}>Gross</button>
           <button onClick={() => setIsNet(true)} style={segBtn(isNet)}>Net</button>
+        </div>
+
+        {/* Sync progress buttons */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {/* OnlyFans sync — blue progress bar */}
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={() => syncRevenue(true)}
+              disabled={syncStatus === 'syncing'}
+              style={{
+                position: 'relative', overflow: 'hidden',
+                padding: '7px 14px', borderRadius: 8,
+                border: `1px solid ${syncStatus === 'error' ? '#ef4444' : syncStatus === 'done' ? '#22c55e' : '#222'}`,
+                background: '#111', cursor: syncStatus === 'syncing' ? 'not-allowed' : 'pointer',
+                fontSize: 12, color: syncStatus === 'error' ? '#ef4444' : syncStatus === 'done' ? '#22c55e' : '#aaa',
+                display: 'flex', alignItems: 'center', gap: 7, minWidth: 148,
+              }}
+            >
+              {/* Progress fill */}
+              {syncStatus === 'syncing' && (
+                <span style={{
+                  position: 'absolute', left: 0, top: 0, height: '100%',
+                  width: `${ofProgress}%`, background: 'rgba(0,175,240,0.18)',
+                  transition: 'width 0.6s ease', pointerEvents: 'none',
+                }} />
+              )}
+              {syncStatus === 'done' && (
+                <span style={{
+                  position: 'absolute', left: 0, top: 0, height: '100%', width: '100%',
+                  background: 'rgba(34,197,94,0.12)', pointerEvents: 'none',
+                }} />
+              )}
+              {/* OnlyFans logo */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/onlyfans-logo.png" alt="OnlyFans" width={16} height={16} style={{ flexShrink: 0, position: 'relative', objectFit: 'contain' }} />
+              <span style={{ position: 'relative' }}>
+                {syncStatus === 'syncing'
+                  ? `Updating… ${ofProgress}%`
+                  : syncStatus === 'done' ? '✓ Updated'
+                  : syncStatus === 'error' ? '✕ Failed'
+                  : 'Update OnlyFans'}
+              </span>
+            </button>
+            {lastSynced && syncStatus === 'idle' && (
+              <div style={{ fontSize: 10, color: '#444', textAlign: 'center', marginTop: 2 }}>{syncLabel}</div>
+            )}
+          </div>
+
+          {/* Fansly sync — pink progress bar */}
+          <button
+            onClick={syncFansly}
+            disabled={fanslySyncStatus === 'syncing'}
+            style={{
+              position: 'relative', overflow: 'hidden',
+              padding: '7px 14px', borderRadius: 8,
+              border: `1px solid ${fanslySyncStatus === 'error' ? '#ef4444' : fanslySyncStatus === 'done' ? '#22c55e' : '#222'}`,
+              background: '#111', cursor: fanslySyncStatus === 'syncing' ? 'not-allowed' : 'pointer',
+              fontSize: 12, color: fanslySyncStatus === 'error' ? '#ef4444' : fanslySyncStatus === 'done' ? '#22c55e' : '#aaa',
+              display: 'flex', alignItems: 'center', gap: 7, minWidth: 136,
+            }}
+          >
+            {/* Progress fill */}
+            {fanslySyncStatus === 'syncing' && (
+              <span style={{
+                position: 'absolute', left: 0, top: 0, height: '100%',
+                width: `${fanslyProgress}%`, background: 'rgba(255,62,165,0.18)',
+                transition: 'width 0.6s ease', pointerEvents: 'none',
+              }} />
+            )}
+            {fanslySyncStatus === 'done' && (
+              <span style={{
+                position: 'absolute', left: 0, top: 0, height: '100%', width: '100%',
+                background: 'rgba(34,197,94,0.12)', pointerEvents: 'none',
+              }} />
+            )}
+            {/* Fansly logo */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/fansly-logo.png" alt="Fansly" width={16} height={16} style={{ flexShrink: 0, position: 'relative', objectFit: 'contain' }} />
+            <span style={{ position: 'relative' }}>
+              {fanslySyncStatus === 'syncing'
+                ? `Updating… ${fanslyProgress}%`
+                : fanslySyncStatus === 'done' ? '✓ Updated'
+                : fanslySyncStatus === 'error' ? '✕ Failed'
+                : 'Update Fansly'}
+            </span>
+          </button>
         </div>
       </div>
 
@@ -527,6 +778,169 @@ export default function RevenueDashboard() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+      </>
+      )}
+
+      {dashTab === 'creator_reports' && (
+        <div>
+          {/* Controls row */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 24 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <label style={{ color: '#666', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.7 }}>From</label>
+              <input type="date" value={crFrom} onChange={e => setCrFrom(e.target.value)} style={{
+                background: '#111', border: '1px solid #222', borderRadius: 8, color: '#fff', fontSize: 13, padding: '7px 12px', outline: 'none',
+              }} />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <label style={{ color: '#666', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.7 }}>To</label>
+              <input type="date" value={crTo} onChange={e => setCrTo(e.target.value)} style={{
+                background: '#111', border: '1px solid #222', borderRadius: 8, color: '#fff', fontSize: 13, padding: '7px 12px', outline: 'none',
+              }} />
+            </div>
+            {/* Gross/Net toggle — reuse isNet */}
+            <div style={{ display: 'flex', border: '1px solid #222', borderRadius: 8, overflow: 'hidden', marginLeft: 'auto' }}>
+              <button onClick={() => setIsNet(false)} style={{ padding: '7px 16px', border: 'none', cursor: 'pointer', fontSize: 13, background: !isNet ? '#FF6B00' : '#111', color: !isNet ? '#fff' : '#888' }}>Gross</button>
+              <button onClick={() => setIsNet(true)} style={{ padding: '7px 16px', border: 'none', cursor: 'pointer', fontSize: 13, background: isNet ? '#FF6B00' : '#111', color: isNet ? '#fff' : '#888' }}>Net</button>
+            </div>
+          </div>
+
+          {/* Legend */}
+          <div style={{ display: 'flex', gap: 20, marginBottom: 20 }}>
+            {[
+              { label: 'OnlyFans', color: '#00AFF0' },
+              { label: 'Fansly', color: '#FF3EA5' },
+              { label: 'OnlyFans (Will)', color: '#9333EA' },
+            ].map(({ label, color }) => (
+              <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ width: 12, height: 12, borderRadius: 3, background: color }} />
+                <span style={{ color: '#888', fontSize: 12 }}>{label}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Bar chart */}
+          <div style={{ background: '#111', border: '1px solid #222', borderRadius: 12, padding: 24 }}>
+            {crLoading ? (
+              <div style={{ height: 360, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#555', fontSize: 14 }}>Loading…</div>
+            ) : crRows.length === 0 ? (
+              <div style={{ height: 360, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#555', fontSize: 14 }}>No data for selected range</div>
+            ) : (() => {
+              const allDays = Array.from(new Set(crRows.map(r => r.date))).sort()
+              const sum = (plat: string) => allDays.map(d =>
+                crRows.filter(r => r.date === d && r.platform === plat)
+                      .reduce((s, r) => s + r.total_earnings_gross * apply, 0)
+              )
+              const crBarData = {
+                labels: allDays.map(d => {
+                  const [, m, day] = d.split('-')
+                  return `${day}/${m}`
+                }),
+                datasets: [
+                  { label: 'OnlyFans', data: sum('onlyfans_1st'), backgroundColor: '#00AFF0', stack: 'combined', borderRadius: 0 },
+                  { label: 'Fansly',   data: sum('fansly_1st'),   backgroundColor: '#FF3EA5', stack: 'combined', borderRadius: 0 },
+                  { label: 'OnlyFans (Will)', data: sum('onlyfans_2nd'), backgroundColor: '#9333EA', stack: 'combined', borderRadius: 0 },
+                ],
+              }
+              const PLAT_META = [
+                { key: 'onlyfans_1st', label: 'OnlyFans', color: '#00AFF0' },
+                { key: 'fansly_1st',   label: 'Fansly',   color: '#FF3EA5' },
+                { key: 'onlyfans_2nd', label: 'OnlyFans (Will)', color: '#9333EA' },
+              ]
+              const crBarOptions = {
+                responsive: true, maintainAspectRatio: false,
+                onClick: (_: unknown, elements: { datasetIndex: number; index: number }[]) => {
+                  if (!elements.length) { setCrClickDetail(null); return }
+                  const { datasetIndex, index } = elements[0]
+                  const meta = PLAT_META[datasetIndex]
+                  setCrClickDetail({
+                    date: allDays[index],
+                    platformLabel: meta.label,
+                    value: (crBarData.datasets[datasetIndex].data[index] as number) ?? 0,
+                    color: meta.color,
+                  })
+                },
+                plugins: {
+                  legend: { display: false },
+                  tooltip: {
+                    mode: 'index' as const,
+                    intersect: false,
+                    backgroundColor: '#1a1a1a', borderColor: '#333', borderWidth: 1,
+                    titleColor: '#888', bodyColor: '#fff', padding: 12,
+                    filter: (item: { datasetIndex: number }) => item.datasetIndex === 0,
+                    callbacks: {
+                      title: (items: { label: string }[]) => items[0]?.label ?? '',
+                      label: (ctx: { dataIndex: number; chart: { data: { datasets: { data: number[] }[] } } }) => {
+                        const total = ctx.chart.data.datasets.reduce((s, ds) => s + ((ds.data[ctx.dataIndex] as number) ?? 0), 0)
+                        return `Total: ${fmtDec(total)}`
+                      },
+                      afterLabel: () => 'Click a segment for platform detail',
+                    },
+                  },
+                },
+                scales: {
+                  x: { stacked: true, grid: { color: '#1a1a1a' }, ticks: { color: '#666', maxTicksLimit: 20 } },
+                  y: { stacked: true, grid: { color: '#1a1a1a' }, ticks: { color: '#666', callback: (v: number | string) => fmt(Number(v)) } },
+                },
+              }
+              return (
+                <>
+                  <div style={{ height: 360 }}>
+                    <Bar data={crBarData} options={crBarOptions as Parameters<typeof Bar>[0]['options']} />
+                  </div>
+                  {crClickDetail && (
+                    <div style={{
+                      marginTop: 16, padding: '14px 20px',
+                      background: `${crClickDetail.color}12`,
+                      border: `1px solid ${crClickDetail.color}40`,
+                      borderLeft: `4px solid ${crClickDetail.color}`,
+                      borderRadius: 10,
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    }}>
+                      <div>
+                        <span style={{ color: '#888', fontSize: 12 }}>{crClickDetail.date}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                          <div style={{ width: 10, height: 10, borderRadius: 2, background: crClickDetail.color }} />
+                          <span style={{ color: '#ccc', fontSize: 14, fontWeight: 600 }}>{crClickDetail.platformLabel}</span>
+                        </div>
+                      </div>
+                      <span style={{ color: crClickDetail.color, fontSize: 26, fontWeight: 800, fontFamily: 'monospace' }}>
+                        {fmtDec(crClickDetail.value)}
+                      </span>
+                      <button onClick={() => setCrClickDetail(null)} style={{ background: 'none', border: 'none', color: '#555', cursor: 'pointer', fontSize: 18, lineHeight: 1 }}>×</button>
+                    </div>
+                  )}
+                </>
+              )
+            })()}
+          </div>
+
+          {/* Summary stat row */}
+          {!crLoading && crRows.length > 0 && (() => {
+            const totals = {
+              onlyfans_1st: crRows.filter(r => r.platform === 'onlyfans_1st').reduce((s, r) => s + r.total_earnings_gross * apply, 0),
+              fansly_1st:   crRows.filter(r => r.platform === 'fansly_1st').reduce((s, r) => s + r.total_earnings_gross * apply, 0),
+              onlyfans_2nd: crRows.filter(r => r.platform === 'onlyfans_2nd').reduce((s, r) => s + r.total_earnings_gross * apply, 0),
+            }
+            const grandTotal = Object.values(totals).reduce((s, v) => s + v, 0)
+            return (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginTop: 20 }}>
+                {[
+                  { label: 'Total',        value: grandTotal,         color: '#FF6B00' },
+                  { label: 'OnlyFans', value: totals.onlyfans_1st, color: '#00AFF0' },
+                  { label: 'Fansly',   value: totals.fansly_1st,   color: '#FF3EA5' },
+                  { label: 'OnlyFans (Will)', value: totals.onlyfans_2nd, color: '#9333EA' },
+                ].map(({ label, value, color }) => (
+                  <div key={label} style={{ background: '#111', border: `1px solid #222`, borderRadius: 12, padding: '18px 20px', borderTop: `3px solid ${color}` }}>
+                    <p style={{ color: '#666', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.7, margin: '0 0 6px' }}>{label}</p>
+                    <p style={{ color: '#fff', fontSize: 22, fontWeight: 700, fontFamily: 'monospace', margin: 0 }}>{fmtDec(value)}</p>
+                    {grandTotal > 0 && <p style={{ color: '#555', fontSize: 11, margin: '4px 0 0' }}>{(value / grandTotal * 100).toFixed(1)}% of total</p>}
+                  </div>
+                ))}
+              </div>
+            )
+          })()}
         </div>
       )}
     </div>

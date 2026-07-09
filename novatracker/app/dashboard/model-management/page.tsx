@@ -606,7 +606,12 @@ function WeeklyCard({
         body: JSON.stringify({ model_name: model.name, platform, lacking_areas: ws.lackingAreas, focus_text: ws.focusText }),
       })
       const j = await res.json()
-      update({ step: 'step3', aiMessage: j.message || '' })
+      if (j.error) {
+        update({ step: 'step2' })
+        alert(`Message generation failed: ${j.error}`)
+      } else {
+        update({ step: 'step3', aiMessage: j.message || '' })
+      }
     } catch { update({ step: 'step2' }) }
     finally { setBusy(false) }
   }

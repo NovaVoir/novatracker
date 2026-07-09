@@ -9,21 +9,24 @@ export async function PUT(
   const { id } = await params
   const sb = getSupabase()
   const body = await request.json()
-  const { name, amount, cost_type, model_name, frequency, notes, active, cost_date } = body
+  const { name, amount, cost_type, model_name, frequency, notes, active, cost_date, tag, account_platform } = body
+
+  // Build patch from only the fields that were actually sent
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
+  if (name             !== undefined) patch.name             = name
+  if (amount           !== undefined) patch.amount           = Number(amount)
+  if (cost_type        !== undefined) patch.cost_type        = cost_type
+  if (model_name       !== undefined) patch.model_name       = model_name   // saved independently — no cost_type dependency
+  if (frequency        !== undefined) patch.frequency        = frequency
+  if (notes            !== undefined) patch.notes            = notes
+  if (active           !== undefined) patch.active           = active
+  if (cost_date        !== undefined) patch.cost_date        = cost_date
+  if (tag              !== undefined) patch.tag              = tag
+  if (account_platform !== undefined) patch.account_platform = account_platform
 
   const { data, error } = await sb
     .from('running_costs')
-    .update({
-      ...(name !== undefined && { name }),
-      ...(amount !== undefined && { amount: Number(amount) }),
-      ...(cost_type !== undefined && { cost_type }),
-      ...(cost_type === 'model' ? { model_name: model_name ?? null } : cost_type === 'general' ? { model_name: null } : {}),
-      ...(frequency !== undefined && { frequency }),
-      ...(notes !== undefined && { notes }),
-      ...(active !== undefined && { active }),
-      ...(cost_date !== undefined && { cost_date }),
-      updated_at: new Date().toISOString(),
-    })
+    .update(patch)
     .eq('id', id)
     .select()
     .single()

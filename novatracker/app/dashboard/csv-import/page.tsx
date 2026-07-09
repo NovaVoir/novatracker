@@ -91,10 +91,10 @@ interface ParseResult {
   dateRange: string; unmatched: string[]; format?: string; needsModel?: boolean
 }
 
-const ALL_MODELS = ['Sabrina', 'Olivia', 'Yasmin', 'Rosa', 'Emily', 'Lily', 'Mia', 'Julia', 'Luna', 'Rina', 'Yasmin Shami']
+const ALL_MODELS = ['Sabrina', 'Olivia', 'Yasmin', 'Rosa', 'Emily', 'Lily', 'Mia', 'Julia', 'Luna', 'Rina', 'Yasmin Shami', 'Madison', 'Rose', 'Ami', 'Amira', 'Rosie']
 
 function RevenueCard({ platform, title, description, requiresModel }: {
-  platform: 'onlyfans_main' | 'onlyfans_2nd'
+  platform: 'onlyfans_1st' | 'onlyfans_2nd'
   title: string; description: string; requiresModel?: boolean
 }) {
   const [dragging, setDragging]         = useState(false)
@@ -102,11 +102,12 @@ function RevenueCard({ platform, title, description, requiresModel }: {
   const [parseError, setParseError]     = useState<string | null>(null)
   const [importing, setImporting]       = useState(false)
   const [importSuccess, setImportSuccess] = useState<string | null>(null)
+  const [newModelsNotice, setNewModelsNotice] = useState<string | null>(null)
   const [selectedModel, setSelectedModel] = useState<string>('')
   const fileRef = useRef<HTMLInputElement>(null)
 
   async function handleFile(file: File) {
-    setParseResult(null); setParseError(null); setImportSuccess(null)
+    setParseResult(null); setParseError(null); setImportSuccess(null); setNewModelsNotice(null)
     const fd = new FormData()
     fd.append('file', file)
     fd.append('platform', platform)
@@ -139,6 +140,9 @@ function RevenueCard({ platform, title, description, requiresModel }: {
     if (!res.ok || json.errors?.length) { setParseError(json.errors?.[0] ?? json.error ?? 'Import failed'); return }
     const modelsList = (json.models as string[]).join(', ')
     setImportSuccess(`Import complete — ${json.imported} rows imported${modelsList ? ` for ${modelsList}` : ''}. Revenue Dashboard is now updated.`)
+    if (json.newModels?.length > 0) {
+      setNewModelsNotice(`${json.newModels.length} new model${json.newModels.length > 1 ? 's' : ''} were auto-added: ${(json.newModels as string[]).join(', ')}`)
+    }
     setParseResult(null)
   }
 
@@ -166,6 +170,11 @@ function RevenueCard({ platform, title, description, requiresModel }: {
       {importSuccess && (
         <div style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 8, padding: '12px 16px', marginBottom: 16 }}>
           <p style={{ color: '#22C55E', fontSize: 13, margin: 0 }}>✓ {importSuccess}</p>
+        </div>
+      )}
+      {newModelsNotice && (
+        <div style={{ background: 'rgba(168,85,247,0.1)', border: '1px solid rgba(168,85,247,0.3)', borderRadius: 8, padding: '12px 16px', marginBottom: 16 }}>
+          <p style={{ color: '#A855F7', fontSize: 13, margin: 0 }}>✨ {newModelsNotice}</p>
         </div>
       )}
       {parseError && (
@@ -501,8 +510,8 @@ function FanslyTerminalTutorial() {
 function RevenueTab() {
   return (
     <div>
-      <RevenueCard platform="onlyfans_main" title="ONLYFANS — MAIN ACCOUNT" description="Upload your Infloww Creator Statistics Detail export (.xlsx or .csv). All models are imported automatically from a single file." />
-      <RevenueCard platform="onlyfans_2nd" title="ONLYFANS — 2ND ACCOUNT" description="Upload an OnlyFans direct earnings export (.csv with Date, Gross Amount, Description columns). Select the model this account belongs to before uploading." requiresModel />
+      <RevenueCard platform="onlyfans_1st" title="ONLYFANS — 1ST ACCOUNT" description="Upload your Infloww Creator Statistics Detail export (.xlsx or .csv). All models are imported automatically from a single file." />
+      <RevenueCard platform="onlyfans_2nd" title="ONLYFANS — 2ND ACCOUNT (Will)" description="Upload an OnlyFans direct earnings export (.csv with Date, Gross Amount, Description columns). Select the model this account belongs to before uploading." requiresModel />
       <OFEarningsTutorial />
       <FanslyTerminalTutorial />
       <TrackingCard />
@@ -1064,10 +1073,119 @@ function StaffTab() {
   )
 }
 
+// ── Chatter Import Card ───────────────────────────────────────────────────────
+
+function ChatterImportCard() {
+  const [dragging, setDragging]       = useState(false)
+  const [parsed, setParsed]           = useState<{ rows: Record<string, unknown>[]; total: number; employees: string[] } | null>(null)
+  const [parseError, setParseError]   = useState<string | null>(null)
+  const [importing, setImporting]     = useState(false)
+  const [importSuccess, setImportSuccess] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  async function handleFile(file: File) {
+    setParsed(null); setParseError(null); setImportSuccess(null)
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await fetch('/api/csv-import/parse-chatter', { method: 'POST', body: fd })
+    const json = await res.json()
+    if (!res.ok) { setParseError(json.error ?? 'Parse failed'); return }
+    setParsed(json)
+  }
+
+  const onDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault(); setDragging(false)
+    const file = e.dataTransfer.files[0]; if (file) handleFile(file)
+  }, [])
+
+  async function confirmImport() {
+    if (!parsed) return
+    setImporting(true)
+    const res = await fetch('/api/chatter-stats', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rows: parsed.rows }),
+    })
+    const json = await res.json()
+    setImporting(false)
+    if (json.errors?.length) { setParseError(json.errors[0]); return }
+    setImportSuccess(`${json.imported} daily records imported for ${parsed.employees.length} chatters. Chatter Performance dashboard is now updated.`)
+    setParsed(null)
+  }
+
+  return (
+    <div style={CARD_STYLE}>
+      <h2 style={{ color: '#fff', fontSize: 15, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 6px' }}>CHATTER PERFORMANCE</h2>
+      <p style={{ color: '#888', fontSize: 13, margin: '0 0 20px' }}>
+        Upload your Infloww <strong style={{ color: '#ccc' }}>Employee Statistics</strong> export (.xlsx). Upload daily to keep chatter performance data up to date. Existing rows are updated automatically.
+      </p>
+
+      {importSuccess && (
+        <div style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 8, padding: '12px 16px', marginBottom: 16 }}>
+          <p style={{ color: '#22C55E', fontSize: 13, margin: '0 0 6px' }}>✓ {importSuccess}</p>
+          <a href="/dashboard/chatter-performance" style={{ color: '#FF6B00', fontSize: 13, fontWeight: 600 }}>View Chatter Performance →</a>
+        </div>
+      )}
+      {parseError && (
+        <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '12px 16px', marginBottom: 16 }}>
+          <p style={{ color: '#EF4444', fontSize: 13, margin: 0 }}>{parseError}</p>
+        </div>
+      )}
+
+      {!parsed && !importSuccess && (
+        <div style={dragging ? DROP_ACTIVE : DROP_IDLE}
+          onDragOver={e => { e.preventDefault(); setDragging(true) }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          onClick={() => fileRef.current?.click()}>
+          <p style={{ color: '#888', margin: 0, fontSize: 14 }}>Drag & drop or <span style={{ color: '#FF6B00' }}>browse</span></p>
+          <p style={{ color: '#555', margin: '8px 0 0', fontSize: 12 }}>Infloww Employee Statistics .xlsx</p>
+          <input ref={fileRef} type="file" accept=".xlsx,.xls" style={{ display: 'none' }}
+            onChange={e => { const f = e.target.files?.[0]; if (f) handleFile(f) }} />
+        </div>
+      )}
+
+      {parsed && (
+        <div>
+          <div style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 8, padding: '10px 14px', marginBottom: 14 }}>
+            <p style={{ color: '#22C55E', fontSize: 13, margin: 0 }}>
+              ✓ {parsed.employees.length} chatters detected — {parsed.total.toLocaleString()} active daily records ready to import.
+            </p>
+            <p style={{ color: '#555', fontSize: 12, margin: '6px 0 0' }}>
+              {parsed.employees.join(', ')}
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 12 }}>
+            <button onClick={confirmImport} disabled={importing} style={{
+              background: importing ? '#555' : '#FF6B00', color: '#fff', border: 'none', borderRadius: 8,
+              padding: '10px 24px', fontSize: 14, fontWeight: 700, cursor: importing ? 'not-allowed' : 'pointer',
+              textTransform: 'uppercase', letterSpacing: 0.5,
+            }}>
+              {importing ? 'Importing…' : `Import ${parsed.total.toLocaleString()} Records`}
+            </button>
+            <button onClick={() => { setParsed(null); setParseError(null) }} style={{
+              background: 'transparent', color: '#888', border: '1px solid #333', borderRadius: 8,
+              padding: '10px 16px', fontSize: 13, cursor: 'pointer',
+            }}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ChatterTab() {
+  return (
+    <div>
+      <ChatterImportCard />
+    </div>
+  )
+}
+
 // ── Main Page ──────────────────────────────────────────────────────────────────
 
 export default function CSVImportPage() {
-  const [mainTab, setMainTab] = useState<'revenue' | 'staff'>('revenue')
+  const [mainTab, setMainTab] = useState<'revenue' | 'staff' | 'chatter'>('revenue')
 
   return (
     <div>
@@ -1086,6 +1204,7 @@ export default function CSVImportPage() {
         {([
           { key: 'revenue', label: 'Revenue Data' },
           { key: 'staff',   label: 'Staff Data' },
+          { key: 'chatter', label: 'Chatter Data' },
         ] as const).map(t => (
           <button
             key={t.key}
@@ -1103,7 +1222,7 @@ export default function CSVImportPage() {
         ))}
       </div>
 
-      {mainTab === 'revenue' ? <RevenueTab /> : <StaffTab />}
+      {mainTab === 'revenue' ? <RevenueTab /> : mainTab === 'staff' ? <StaffTab /> : <ChatterTab />}
     </div>
   )
 }

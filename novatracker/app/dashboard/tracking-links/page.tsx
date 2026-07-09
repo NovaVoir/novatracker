@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRefreshKey } from '@/contexts/RefreshContext'
 
-const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin', 'Rina', 'Yasmin Shami']
+const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin', 'Rina', 'Yasmin Shami', 'Madison', 'Rose', 'Ami', 'Amira', 'Rosie']
 
 interface TrackingRow {
   id: number
@@ -28,8 +28,8 @@ interface TrackingRow {
   imported_at: string
 }
 
-const DEST_LABELS: Record<string, string> = { paidgg: 'Paid GG', swap: 'GG Swap', ads: 'Paid Ads' }
-const DEST_COLOURS: Record<string, string> = { paidgg: '#FF6B00', swap: '#3B82F6', ads: '#22C55E' }
+const DEST_LABELS: Record<string, string> = { paidgg: 'Paid GG', swap: 'GG Swap', ads: 'Paid Ads', internal_swap: 'Internal Swap' }
+const DEST_COLOURS: Record<string, string> = { paidgg: '#FF6B00', swap: '#3B82F6', ads: '#22C55E', internal_swap: '#A855F7' }
 
 const fmt2 = (n: number) => n ? `$${Number(n).toFixed(2)}` : '—'
 const fmt4 = (n: number) => n ? `$${Number(n).toFixed(4)}` : '—'
@@ -78,6 +78,11 @@ export default function TrackingLinksPage() {
   const [bulkSaving, setBulkSaving] = useState(false)
   const [bulkSuccess, setBulkSuccess] = useState<string | null>(null)
 
+  // Delete
+  const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null)
+  const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false)
+
   // Column visibility
   const [visibleCols, setVisibleCols] = useState<Set<ToggleKey>>(new Set(DEFAULT_VISIBLE))
   const [colPanelOpen, setColPanelOpen] = useState(false)
@@ -94,6 +99,10 @@ export default function TrackingLinksPage() {
     return () => document.removeEventListener('mousedown', handler)
   }, [])
 
+  const [linkSyncStatus, setLinkSyncStatus] = useState<'idle' | 'syncing' | 'done' | 'error'>('idle')
+  const [linkLastSynced, setLinkLastSynced] = useState<Date | null>(null)
+  const [linkSyncLabel, setLinkSyncLabel] = useState('')
+
   const fetchRows = useCallback(async () => {
     setLoading(true)
     setError(null)
@@ -105,7 +114,44 @@ export default function TrackingLinksPage() {
     setLoading(false)
   }, [])
 
+  const syncLinks = useCallback(async (manual = false) => {
+    const THRESHOLD = 60 * 60 * 1000 // 1 hour (Infloww links have 2hr delay so no point more frequent)
+    const storedStr = localStorage.getItem('infloww_last_links_sync')
+    const stored    = storedStr ? new Date(storedStr) : null
+    if (!manual && stored && Date.now() - stored.getTime() < THRESHOLD) {
+      setLinkLastSynced(stored)
+      return
+    }
+    setLinkSyncStatus('syncing')
+    try {
+      const res  = await fetch('/api/infloww/sync-links')
+      const json = await res.json()
+      if (json.error) throw new Error(json.error)
+      const now = new Date()
+      localStorage.setItem('infloww_last_links_sync', now.toISOString())
+      setLinkLastSynced(now)
+      setLinkSyncStatus('done')
+      await fetchRows()
+      setTimeout(() => setLinkSyncStatus('idle'), 3000)
+    } catch {
+      setLinkSyncStatus('error')
+      setTimeout(() => setLinkSyncStatus('idle'), 4000)
+    }
+  }, [fetchRows])
+
   useEffect(() => { fetchRows() }, [fetchRows, refreshKey])
+  useEffect(() => { syncLinks() }, [syncLinks])
+
+  useEffect(() => {
+    function update() {
+      if (!linkLastSynced) { setLinkSyncLabel(''); return }
+      const mins = Math.floor((Date.now() - linkLastSynced.getTime()) / 60000)
+      setLinkSyncLabel(mins < 1 ? 'just now' : `${mins}m ago`)
+    }
+    update()
+    const t = setInterval(update, 60000)
+    return () => clearInterval(t)
+  }, [linkLastSynced])
 
   function getPending(row: TrackingRow) {
     return pending[row.id] ?? { assigned_to: row.assigned_to ?? '', model: row.model ?? '' }
@@ -129,6 +175,30 @@ export default function TrackingLinksPage() {
       setTimeout(() => setSaved(prev => ({ ...prev, [row.id]: false })), 2000)
       setRows(prev => prev.map(r => r.id === row.id ? { ...r, assigned_to: p.assigned_to, model: p.model || r.model } : r))
     }
+  }
+
+  async function deleteRow(id: number) {
+    setDeletingId(id)
+    await fetch(`/api/tracking-links?id=${id}`, { method: 'DELETE' })
+    setRows(prev => prev.filter(r => r.id !== id))
+    setDeleteConfirmId(null)
+    setDeletingId(null)
+  }
+
+  async function bulkDelete() {
+    const ids = Array.from(selectedIds)
+    setBulkSaving(true)
+    await fetch('/api/tracking-links', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    })
+    setRows(prev => prev.filter(r => !selectedIds.has(r.id)))
+    setSelectedIds(new Set())
+    setBulkDeleteConfirm(false)
+    setBulkSaving(false)
+    setBulkSuccess(`${ids.length} link${ids.length !== 1 ? 's' : ''} deleted`)
+    setTimeout(() => setBulkSuccess(null), 3000)
   }
 
   async function bulkAssign() {
@@ -228,11 +298,31 @@ export default function TrackingLinksPage() {
 
   return (
     <div style={{ paddingBottom: selectionCount > 0 ? 88 : 0 }}>
-      <div style={{ marginBottom: 24 }}>
-        <h1 style={{ color: '#fff', fontSize: 22, fontWeight: 700, margin: '0 0 4px' }}>Tracking Links</h1>
-        <p style={{ color: '#666', fontSize: 13, margin: 0 }}>
-          Tick rows to bulk-assign, or use the dropdown on each row individually.
-        </p>
+      <div style={{ marginBottom: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div>
+          <h1 style={{ color: '#fff', fontSize: 22, fontWeight: 700, margin: '0 0 4px' }}>Tracking Links</h1>
+          <p style={{ color: '#666', fontSize: 13, margin: 0 }}>
+            Tick rows to bulk-assign, or use the dropdown on each row individually.
+          </p>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            onClick={() => syncLinks(true)}
+            disabled={linkSyncStatus === 'syncing'}
+            style={{
+              padding: '7px 14px', borderRadius: 8, border: '1px solid #222',
+              background: linkSyncStatus === 'done' ? '#052e16' : linkSyncStatus === 'error' ? '#2d0a0a' : '#111',
+              color: linkSyncStatus === 'done' ? '#22c55e' : linkSyncStatus === 'error' ? '#ef4444' : '#aaa',
+              fontSize: 12, cursor: linkSyncStatus === 'syncing' ? 'not-allowed' : 'pointer',
+              opacity: linkSyncStatus === 'syncing' ? 0.6 : 1,
+            }}
+          >
+            {linkSyncStatus === 'syncing' ? '⟳ Syncing…' : linkSyncStatus === 'done' ? '✓ Synced' : linkSyncStatus === 'error' ? '✕ Sync failed' : '⟳ Sync'}
+          </button>
+          {linkLastSynced && linkSyncStatus === 'idle' && (
+            <span style={{ fontSize: 11, color: '#444' }}>{linkSyncLabel}</span>
+          )}
+        </div>
       </div>
 
       {/* Model tabs */}
@@ -397,8 +487,8 @@ export default function TrackingLinksPage() {
                   {show('aeps') && <SortTh label="AEPS" col="aeps" right />}
                   {show('roi') && <SortTh label="ROI" col="roi" right />}
                   {show('source') && <SortTh label="Source" col={null} />}
-                  <SortTh label="Assign To" col={null} />
-                  <SortTh label="" col={null} />
+                  <th style={{ padding: '10px 14px', background: '#0d0d0d', position: 'sticky', right: 90, whiteSpace: 'nowrap', color: '#555', fontSize: 11, fontWeight: 600, textAlign: 'left', boxShadow: '-2px 0 6px rgba(0,0,0,0.4)' }}>Assign To</th>
+                  <th style={{ padding: '10px 14px', background: '#0d0d0d', position: 'sticky', right: 0, width: 80, boxShadow: '-2px 0 6px rgba(0,0,0,0.4)' }} />
                 </tr>
               </thead>
               <tbody>
@@ -460,21 +550,31 @@ export default function TrackingLinksPage() {
                       {show('roi') && <td style={{ padding: '10px 14px', color: '#888', textAlign: 'right', fontFamily: 'monospace' }}>{row.roi || '—'}</td>}
                       {show('source') && <td style={{ padding: '10px 14px', color: '#666', whiteSpace: 'nowrap' }}>{row.source || '—'}</td>}
 
-                      {/* Assign dropdown */}
-                      <td style={{ padding: '10px 14px' }}>
-                        <select value={p.assigned_to} onChange={e => setPendingField(row.id, 'assigned_to', e.target.value)} style={{ background: '#1a1a1a', border: `1px solid ${p.assigned_to ? DEST_COLOURS[p.assigned_to] + '88' : '#333'}`, borderRadius: 6, color: p.assigned_to ? DEST_COLOURS[p.assigned_to] : '#666', fontSize: 11, padding: '4px 7px', cursor: 'pointer', width: 110 }}>
+                      {/* Assign dropdown — sticky right */}
+                      <td style={{ padding: '10px 14px', position: 'sticky', right: 90, background: isSelected ? '#1a0f00' : '#111111', boxShadow: '-2px 0 6px rgba(0,0,0,0.4)' }}>
+                        <select value={p.assigned_to} onChange={e => setPendingField(row.id, 'assigned_to', e.target.value)} style={{ background: '#1a1a1a', border: `1px solid ${p.assigned_to ? DEST_COLOURS[p.assigned_to] + '88' : '#333'}`, borderRadius: 6, color: p.assigned_to ? DEST_COLOURS[p.assigned_to] : '#666', fontSize: 11, padding: '4px 7px', cursor: 'pointer', width: 120 }}>
                           <option value="">Select…</option>
+                          <option value="internal_swap">Internal Swap</option>
                           <option value="paidgg">Paid GG</option>
                           <option value="swap">GG Swap</option>
                           <option value="ads">Paid Ads</option>
                         </select>
                       </td>
 
-                      {/* Assign button */}
-                      <td style={{ padding: '10px 14px' }}>
-                        <button onClick={() => assignRow(row)} disabled={!p.assigned_to || isSaving} style={{ padding: '5px 12px', borderRadius: 6, border: 'none', cursor: p.assigned_to ? 'pointer' : 'not-allowed', background: isSaved ? '#22C55E' : p.assigned_to ? '#FF6B00' : '#1a1a1a', color: p.assigned_to ? '#fff' : '#444', fontSize: 11, fontWeight: 600, transition: 'all 0.15s', whiteSpace: 'nowrap' }}>
-                          {isSaving ? 'Saving…' : isSaved ? 'Saved ✓' : isAssigned ? 'Reassign' : 'Assign'}
-                        </button>
+                      {/* Assign + delete — sticky right */}
+                      <td style={{ padding: '10px 14px', position: 'sticky', right: 0, background: isSelected ? '#1a0f00' : '#111111', boxShadow: '-2px 0 6px rgba(0,0,0,0.4)' }}>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <button onClick={() => assignRow(row)} disabled={!p.assigned_to || isSaving} style={{ padding: '5px 12px', borderRadius: 6, border: 'none', cursor: p.assigned_to ? 'pointer' : 'not-allowed', background: isSaved ? '#22C55E' : p.assigned_to ? '#FF6B00' : '#1a1a1a', color: p.assigned_to ? '#fff' : '#444', fontSize: 11, fontWeight: 600, transition: 'all 0.15s', whiteSpace: 'nowrap' }}>
+                            {isSaving ? 'Saving…' : isSaved ? 'Saved ✓' : isAssigned ? 'Reassign' : 'Assign'}
+                          </button>
+                          <button
+                            onClick={() => setDeleteConfirmId(row.id)}
+                            title="Delete this link"
+                            style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.2)', background: 'rgba(239,68,68,0.07)', color: '#EF4444', cursor: 'pointer', fontSize: 11, flexShrink: 0, lineHeight: 1 }}
+                          >
+                            ✕
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -504,6 +604,7 @@ export default function TrackingLinksPage() {
 
           <div style={{ display: 'flex', gap: 6 }}>
             {[
+              { value: 'internal_swap', label: 'Internal Swap', colour: '#A855F7' },
               { value: 'paidgg', label: 'Paid GG', colour: '#FF6B00' },
               { value: 'swap', label: 'GG Swap', colour: '#3B82F6' },
               { value: 'ads', label: 'Paid Ads', colour: '#22C55E' },
@@ -538,11 +639,58 @@ export default function TrackingLinksPage() {
           </button>
 
           <button
+            onClick={() => setBulkDeleteConfirm(true)}
+            style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.1)', color: '#EF4444', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+          >
+            Delete
+          </button>
+
+          <button
             onClick={() => { setSelectedIds(new Set()); setBulkDest('') }}
             style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #333', background: 'transparent', color: '#666', fontSize: 12, cursor: 'pointer' }}
           >
             ✕ Clear
           </button>
+        </div>
+      )}
+
+      {/* Single-row delete confirm */}
+      {deleteConfirmId !== null && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 300, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 20px' }}>
+          <div style={{ background: '#111', border: '1px solid #222', borderRadius: 14, padding: '28px 32px', maxWidth: 380, width: '100%' }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 17, fontWeight: 700, color: '#fff' }}>Delete this tracking link?</h3>
+            <p style={{ color: '#555', fontSize: 13, margin: '0 0 24px' }}>This cannot be undone.</p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button onClick={() => setDeleteConfirmId(null)} style={{ flex: 1, padding: '11px', background: 'transparent', border: '1px solid #222', borderRadius: 8, color: '#aaa', cursor: 'pointer', fontSize: 13 }}>Cancel</button>
+              <button
+                onClick={() => deleteRow(deleteConfirmId)}
+                disabled={deletingId === deleteConfirmId}
+                style={{ flex: 1, padding: '11px', background: '#EF4444', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 700 }}
+              >
+                {deletingId === deleteConfirmId ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk delete confirm */}
+      {bulkDeleteConfirm && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 300, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 20px' }}>
+          <div style={{ background: '#111', border: '1px solid #222', borderRadius: 14, padding: '28px 32px', maxWidth: 380, width: '100%' }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 17, fontWeight: 700, color: '#fff' }}>Delete {selectedIds.size} link{selectedIds.size !== 1 ? 's' : ''}?</h3>
+            <p style={{ color: '#555', fontSize: 13, margin: '0 0 24px' }}>This cannot be undone.</p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button onClick={() => setBulkDeleteConfirm(false)} style={{ flex: 1, padding: '11px', background: 'transparent', border: '1px solid #222', borderRadius: 8, color: '#aaa', cursor: 'pointer', fontSize: 13 }}>Cancel</button>
+              <button
+                onClick={bulkDelete}
+                disabled={bulkSaving}
+                style={{ flex: 1, padding: '11px', background: '#EF4444', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 700 }}
+              >
+                {bulkSaving ? 'Deleting…' : 'Delete All'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

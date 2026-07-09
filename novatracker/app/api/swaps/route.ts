@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
 
   const { data, error } = await query
   if (error) return Response.json({ error: error.message }, { status: 500 })
-  return Response.json({ data: data || [] })
+  return Response.json({ data: data || [] }, { headers: { 'Cache-Control': 'no-store' } })
 }
 
 export async function POST(request: NextRequest) {

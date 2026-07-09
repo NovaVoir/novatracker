@@ -161,7 +161,7 @@ function MiniBar({ label, value, max, color }: { label: string; value: number; m
   )
 }
 
-const ALL_MODELS = ['All', 'Sabrina', 'Olivia', 'Yasmin', 'Rosa', 'Emily', 'Lily', 'Mia', 'Julia', 'Luna', 'Rina', 'Yasmin Shami']
+const ALL_MODELS = ['All', 'Sabrina', 'Olivia', 'Yasmin', 'Rosa', 'Emily', 'Lily', 'Mia', 'Julia', 'Luna', 'Rina', 'Yasmin Shami', 'Madison', 'Rose', 'Ami', 'Amira', 'Rosie']
 
 type SortKey = 'total' | 'profit' | 'speed' | 'completion' | 'costEff' | 'spenders'
 

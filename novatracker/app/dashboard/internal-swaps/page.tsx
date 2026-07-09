@@ -14,7 +14,8 @@ const BORDER  = '#1a1a1a'
 
 const MODELS = [
   'Sabrina', 'Emily', 'Julia', 'Lily', 'Luna',
-  'Mia', 'Olivia', 'Rosa', 'Yasmin', 'Rina', 'Yasmin Shami',
+  'Mia', 'Olivia', 'Rosa', 'Yasmin', 'Rina', 'Yasmin Shami', 'Madison',
+  'Rose', 'Ami', 'Amira', 'Rosie',
 ]
 
 const SLOTS = [
@@ -130,13 +131,13 @@ export default function InternalSwapsPage() {
   const todayStr = toDateStr(today)
   const cycleDay = getCycleDay(today)
 
-  const [section, setSection]         = useState<'swaps' | 'promo' | 'links' | 'captions'>('swaps')
-  const [completions, setCompletions] = useState<CompMap>({})
-  const [photos, setPhotos]           = useState<Record<string, string | null>>({})
-  const [promoImages, setPromoImages] = useState<PromoMap>({})
-  const [modelLinks, setModelLinks]   = useState<LinkMap>({})
-  const [captions, setCaptions]       = useState<CaptionMap>({})
-  const [loading, setLoading]         = useState(true)
+  const [section, setSection]         = useState<'promo' | 'links' | 'captions' | 'groups'>('groups')
+  const [completions, setCompletions]   = useState<CompMap>({})
+  const [photos, setPhotos]             = useState<Record<string, string | null>>({})
+  const [promoImages, setPromoImages]   = useState<PromoMap>({})
+  const [modelLinks, setModelLinks]     = useState<LinkMap>({})
+  const [captions, setCaptions]         = useState<CaptionMap>({})
+  const [loading, setLoading]           = useState(true)
   const [apiError, setApiError]       = useState<string | null>(null)
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
@@ -295,7 +296,6 @@ export default function InternalSwapsPage() {
         background: '#111', border: `1px solid ${BORDER}`, borderRadius: 12,
         width: 'fit-content', marginBottom: 20, flexWrap: 'wrap',
       }}>
-        <button style={tabBtn(section === 'swaps')} onClick={() => setSection('swaps')}>🔄 Swaps</button>
         <button style={tabBtn(section === 'promo')} onClick={() => setSection('promo')}>
           🖼️ Promo Images
           {MODELS.some(m => (promoImages[m] ?? []).length < 5) && (
@@ -322,59 +322,11 @@ export default function InternalSwapsPage() {
             {captionsFilled}/{captionsTotal}
           </span>
         </button>
+        <button style={tabBtn(section === 'groups')} onClick={() => setSection('groups')}>👥 Swap Groups</button>
+        <a href="/dashboard/swap-performance" style={{ ...tabBtn(false), textDecoration: 'none' }}>
+          📊 Performance ↗
+        </a>
       </div>
-
-      {/* ══════ SWAPS ══════ */}
-      {section === 'swaps' && (
-        <>
-          <div style={{ background: BG_CARD, border: `1px solid ${BORDER}`, borderRadius: 12, padding: '16px 20px', marginBottom: 24 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ color: '#ccc', fontSize: 14, fontWeight: 600 }}>Daily Progress</span>
-                <span style={{ color: '#555', fontSize: 13 }}>{doneCount} / {totalSlots} promotions completed</span>
-              </div>
-              <span style={{ color: pct === 100 ? GREEN : ORANGE, fontSize: 20, fontWeight: 800 }}>{pct}%</span>
-            </div>
-            <div style={{ background: '#1e1e1e', borderRadius: 999, height: 10, overflow: 'hidden' }}>
-              <div style={{ width: `${pct}%`, height: '100%', background: pct === 100 ? GREEN : ORANGE, borderRadius: 999, transition: 'width 0.4s ease' }} />
-            </div>
-          </div>
-
-          {apiError && (
-            <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 10, padding: '14px 18px', marginBottom: 24, color: '#EF4444', fontSize: 13 }}>
-              <strong>Setup needed:</strong> {apiError}
-            </div>
-          )}
-
-          {loading ? (
-            <div style={{ textAlign: 'center', color: '#555', fontSize: 14, padding: 60 }}>Loading today&apos;s schedule...</div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-              {MODELS.map((model, accountIdx) => {
-                const accountDone     = SLOTS.filter(s => completions[`${model}_${s.index}`]?.done).length
-                const accountComplete = accountDone === SLOTS.length
-                return (
-                  <AccountTable
-                    key={model}
-                    model={model}
-                    accountIdx={accountIdx}
-                    cycleDay={cycleDay}
-                    completions={completions}
-                    accountDone={accountDone}
-                    accountComplete={accountComplete}
-                    photos={photos}
-                    promoImages={promoImages}
-                    modelLinks={modelLinks}
-                    captions={captions}
-                    todaySlot={todaySlot}
-                    onSave={save}
-                  />
-                )
-              })}
-            </div>
-          )}
-        </>
-      )}
 
       {/* ══════ PROMO IMAGES ══════ */}
       {section === 'promo' && (
@@ -390,6 +342,13 @@ export default function InternalSwapsPage() {
       {section === 'captions' && (
         <CaptionsSection captions={captions} photos={photos} onUpdate={updateCaption} />
       )}
+
+      {/* ══════ SWAP GROUPS ══════ */}
+      {section === 'groups' && (
+        <SwapGroupsSection />
+      )}
+
+      {/* ══════ PERFORMANCE ══════ */}
     </div>
   )
 }
@@ -888,7 +847,24 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
     }
     return d
   })
-  const [saving, setSaving] = useState<Record<string, boolean>>({})
+  const [saving, setSaving]               = useState<Record<string, boolean>>({})
+  const [importedLinks, setImportedLinks] = useState<{ tracking_link: string; model: string | null; subs_received: number }[]>([])
+  const [linksLoading, setLinksLoading]   = useState(true)
+
+  useEffect(() => {
+    setLinksLoading(true)
+    fetch('/api/tracking-links')
+      .then(r => r.json())
+      .then(d => {
+        const rows: { tracking_link: string; model: string | null; subs_received: number }[] = d.rows ?? []
+        // Deduplicate by tracking_link — keep first occurrence
+        const seen = new Set<string>()
+        const deduped = rows.filter(r => { if (!r.tracking_link || seen.has(r.tracking_link)) return false; seen.add(r.tracking_link); return true })
+        setImportedLinks(deduped)
+      })
+      .catch(() => {})
+      .finally(() => setLinksLoading(false))
+  }, [])
   const [saved,  setSaved]  = useState<Record<string, boolean>>({})
   const [error,  setError]  = useState<string | null>(null)
 
@@ -1025,7 +1001,7 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
               </div>
 
               <input
-                type="url"
+                type="text"
                 value={val}
                 placeholder={`${activeModel.toLowerCase()}'s link for ${account}'s fans...`}
                 onChange={e => setDrafts(prev => ({ ...prev, [key]: e.target.value }))}
@@ -1039,6 +1015,39 @@ function TrackingLinksSection({ modelLinks, photos, onUpdate }: {
                 onFocus={e => (e.currentTarget.style.borderColor = ORANGE)}
                 onBlur={e => (e.currentTarget.style.borderColor = hasLink ? 'rgba(255,107,0,0.3)' : '#222')}
               />
+              <select
+                value=""
+                onChange={e => { if (e.target.value) setDrafts(prev => ({ ...prev, [key]: e.target.value })) }}
+                disabled={linksLoading || importedLinks.length === 0}
+                style={{
+                  background: '#111', border: '1px solid #2a2a2a', borderRadius: 7,
+                  color: importedLinks.length === 0 ? '#444' : '#888', fontSize: 11, padding: '7px 10px',
+                  cursor: importedLinks.length === 0 ? 'not-allowed' : 'pointer',
+                  flexShrink: 0, maxWidth: 170,
+                }}
+              >
+                <option value="">{linksLoading ? 'Loading…' : importedLinks.length === 0 ? 'No imports yet' : 'Pick imported…'}</option>
+                {/* Model-matching links first */}
+                {importedLinks.filter(l => l.model?.toLowerCase() === activeModel.toLowerCase()).length > 0 && (
+                  <optgroup label={`— ${activeModel}'s links —`}>
+                    {importedLinks.filter(l => l.model?.toLowerCase() === activeModel.toLowerCase()).map(l => (
+                      <option key={l.tracking_link} value={l.tracking_link}>
+                        {l.tracking_link.slice(0, 38)}{l.subs_received > 0 ? ` (${l.subs_received})` : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {/* Then all other links */}
+                {importedLinks.filter(l => l.model?.toLowerCase() !== activeModel.toLowerCase()).length > 0 && (
+                  <optgroup label="— other links —">
+                    {importedLinks.filter(l => l.model?.toLowerCase() !== activeModel.toLowerCase()).map(l => (
+                      <option key={l.tracking_link} value={l.tracking_link}>
+                        {l.model ? `[${l.model}] ` : ''}{l.tracking_link.slice(0, 32)}{l.subs_received > 0 ? ` (${l.subs_received})` : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
 
               {hasLink && !isSaving && (
                 <svg width="14" height="14" viewBox="0 0 20 20" fill={isSaved ? GREEN : '#333'} style={{ flexShrink: 0, transition: 'fill 0.2s' }}>
@@ -1231,3 +1240,362 @@ function PromoImagesSection({ promoImages, todaySlot, onUpdate }: {
     </div>
   )
 }
+
+// ── Swap Groups Section ───────────────────────────────────────────────────────
+
+const OF_COLOR = '#00AFF0'
+const FL_COLOR = '#FF69B4'
+
+interface SwapGroupMember {
+  id: string
+  group_id: string
+  model_name: string
+  platform: string
+}
+
+interface SwapGroup {
+  id: string
+  team_number: number
+  platform: string
+  members: SwapGroupMember[]
+}
+
+const DAY_INDEX = Math.floor(Date.now() / 86400000)
+
+function getGroupRotation(members: string[]): { from: string; to: string; type: string; emoji: string; color: string }[] {
+  const n = members.length
+  if (n < 2) return []
+
+  const assignments: { from: string; to: string; type: string; emoji: string; color: string }[] = []
+
+  if (n === 2) {
+    const [A, B] = members
+    assignments.push({ from: A, to: B, type: 'Pinned Post', emoji: '📌', color: PURPLE })
+    assignments.push({ from: B, to: A, type: 'Pinned Post', emoji: '📌', color: PURPLE })
+    return assignments
+  }
+
+  // 3+ members
+  const dayMod = DAY_INDEX % 2
+  for (let i = 0; i < n; i++) {
+    const from = members[i]
+    const others = members.filter((_, j) => j !== i)
+    // Pinned: alternates each day
+    const pinnedIdx   = dayMod % others.length
+    // Mass DM: the other from the top
+    const massDMIdx   = (dayMod + 1) % others.length
+    const remaining   = others.filter((_, j) => j !== pinnedIdx && j !== massDMIdx)
+
+    assignments.push({ from, to: others[pinnedIdx], type: 'Pinned Post', emoji: '📌', color: PURPLE })
+    assignments.push({ from, to: others[massDMIdx], type: 'Mass DM',    emoji: '💬', color: BLUE })
+    for (const r of remaining) {
+      assignments.push({ from, to: r, type: 'Story Post', emoji: '📸', color: ORANGE })
+    }
+  }
+  return assignments
+}
+
+function SwapGroupsSection() {
+  const [groups, setGroups]     = useState<SwapGroup[]>([])
+  const [dbModels, setDbModels] = useState<{ name: string; photo_url: string | null; platform: string }[]>([])
+  const [loading, setLoading]   = useState(true)
+  const [addSelects, setAddSelects] = useState<Record<string, string>>({})
+  const [working, setWorking]   = useState<Record<string, boolean>>({})
+
+  function load() {
+    setLoading(true)
+    Promise.all([
+      fetch('/api/swap-groups').then(r => r.json()),
+      fetch('/api/models').then(r => r.json()),
+    ]).then(([gj, mj]) => {
+      setGroups(gj.groups ?? [])
+      setDbModels((mj.models ?? []).map((m: { name: string; photo_url: string | null; platform: string }) => ({
+        name: m.name,
+        photo_url: m.photo_url ?? null,
+        platform: m.platform ?? 'onlyfans',
+      })))
+    }).catch(() => {}).finally(() => setLoading(false))
+  }
+
+  useEffect(() => { load() }, [])
+
+  async function createGroup(teamNumber: number, platform: string) {
+    const key = `create_${platform}_${teamNumber}`
+    setWorking(w => ({ ...w, [key]: true }))
+    const res = await fetch('/api/swap-groups', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ team_number: teamNumber, platform }),
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}))
+      alert(`Failed to create team: ${err.error ?? res.statusText}`)
+    }
+    setWorking(w => ({ ...w, [key]: false }))
+    load()
+  }
+
+  async function addMember(groupId: string, modelName: string, platform: string) {
+    if (!modelName) return
+    const key = `add_${groupId}`
+    setWorking(w => ({ ...w, [key]: true }))
+    await fetch('/api/swap-groups', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ group_id: groupId, model_name: modelName, platform }),
+    })
+    setAddSelects(s => ({ ...s, [groupId]: '' }))
+    setWorking(w => ({ ...w, [key]: false }))
+    load()
+  }
+
+  async function removeMember(groupId: string, modelName: string) {
+    const key = `remove_${groupId}_${modelName}`
+    setWorking(w => ({ ...w, [key]: true }))
+    await fetch(`/api/swap-groups?group_id=${encodeURIComponent(groupId)}&model_name=${encodeURIComponent(modelName)}`, { method: 'DELETE' })
+    setWorking(w => ({ ...w, [key]: false }))
+    load()
+  }
+
+  const TEAM_SLOTS = [1, 2, 3]
+
+  function PlatformTeamsGrid({ platform }: { platform: 'onlyfans' | 'fansly' }) {
+    const accent = platform === 'onlyfans' ? OF_COLOR : FL_COLOR
+    const label  = platform === 'onlyfans' ? 'OnlyFans' : 'Fansly'
+    const badge  = platform === 'onlyfans' ? 'OF' : 'FL'
+
+    // Models for this platform
+    const platformModels = dbModels.filter(m => m.platform === platform)
+    // Groups for this platform
+    const platformGroups = groups.filter(g => g.platform === platform)
+    // All model names assigned to any group of this platform
+    const assignedInPlatform = new Set(platformGroups.flatMap(g => g.members.map(m => m.model_name)))
+
+    return (
+      <div style={{ marginBottom: 36 }}>
+        {/* Platform header */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16,
+          paddingBottom: 12, borderBottom: `1px solid ${accent}25`,
+        }}>
+          <div style={{
+            width: 34, height: 34, borderRadius: 8, flexShrink: 0,
+            background: `${accent}18`, border: `1.5px solid ${accent}40`,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontSize: 12, fontWeight: 900, color: accent,
+          }}>
+            {badge}
+          </div>
+          <h3 style={{ color: '#fff', fontSize: 16, fontWeight: 800, margin: 0 }}>{label} Teams</h3>
+          <span style={{
+            fontSize: 11, fontWeight: 700, padding: '2px 9px', borderRadius: 999,
+            background: `${accent}18`, border: `1px solid ${accent}35`, color: accent,
+          }}>
+            {platformModels.length} models
+          </span>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}>
+          {TEAM_SLOTS.map(teamNum => {
+            const group     = platformGroups.find(g => g.team_number === teamNum)
+            const createKey = `create_${platform}_${teamNum}`
+            const accentBg  = `${accent}12`
+            const accentBdr = `${accent}30`
+
+            return (
+              <div key={teamNum} style={{
+                background: BG_CARD,
+                border: `1.5px solid ${group ? accentBdr : BORDER}`,
+                borderRadius: 16, overflow: 'hidden',
+                minHeight: 280,
+                display: 'flex', flexDirection: 'column',
+                transition: 'border-color 0.2s',
+              }}>
+                {/* Card header */}
+                <div style={{
+                  padding: '16px 18px 12px',
+                  borderBottom: `1px solid ${BORDER}`,
+                  background: accentBg,
+                  display: 'flex', alignItems: 'center', gap: 10,
+                }}>
+                  <div style={{
+                    width: 32, height: 32, borderRadius: 8, flexShrink: 0,
+                    background: `${accent}20`, border: `1.5px solid ${accent}50`,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    color: accent, fontSize: 14, fontWeight: 900,
+                  }}>
+                    {teamNum}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <p style={{ color: '#fff', fontSize: 14, fontWeight: 800, margin: 0 }}>Team {teamNum}</p>
+                      <span style={{
+                        fontSize: 9, fontWeight: 800, padding: '1px 6px', borderRadius: 999,
+                        background: `${accent}20`, border: `1px solid ${accent}40`, color: accent,
+                        letterSpacing: 0.3,
+                      }}>{badge}</span>
+                    </div>
+                    {group && (
+                      <p style={{ color: accent, fontSize: 11, margin: '2px 0 0', fontWeight: 600 }}>
+                        {group.members.length} model{group.members.length !== 1 ? 's' : ''}
+                      </p>
+                    )}
+                  </div>
+                  {group && (
+                    <a
+                      href={`/dashboard/swap-team/${platform}/${teamNum}`}
+                      style={{
+                        flexShrink: 0, padding: '4px 10px', borderRadius: 6, textDecoration: 'none',
+                        background: `${accent}18`, border: `1px solid ${accent}35`,
+                        color: accent, fontSize: 10, fontWeight: 700,
+                      }}
+                    >
+                      View ↗
+                    </a>
+                  )}
+                </div>
+
+                {!group ? (
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 28, gap: 12 }}>
+                    <div style={{ width: 46, height: 46, borderRadius: 12, background: '#1a1a1a', border: '1px dashed #333', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>
+                      👥
+                    </div>
+                    <p style={{ color: '#444', fontSize: 12, margin: 0, textAlign: 'center' }}>Not created yet</p>
+                    <button
+                      onClick={() => createGroup(teamNum, platform)}
+                      disabled={working[createKey]}
+                      style={{
+                        padding: '8px 18px', borderRadius: 8, border: `1.5px solid ${accent}`,
+                        background: accentBg, color: accent,
+                        fontSize: 12, fontWeight: 700, cursor: working[createKey] ? 'not-allowed' : 'pointer',
+                        transition: 'all 0.15s',
+                      }}
+                    >
+                      {working[createKey] ? 'Creating…' : `Create Team ${teamNum}`}
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '14px 18px', gap: 12 }}>
+                    {group.members.length === 0 ? (
+                      <p style={{ color: '#333', fontSize: 12, margin: 0, flex: 1 }}>No models yet. Add below.</p>
+                    ) : (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, flex: 1, alignContent: 'flex-start' }}>
+                        {group.members.map(m => {
+                          const rmKey = `remove_${group.id}_${m.model_name}`
+                          const memberPhoto = platformModels.find(dm => dm.name === m.model_name)?.photo_url ?? null
+                          return (
+                            <div key={m.model_name} style={{ position: 'relative', display: 'inline-flex' }} title={m.model_name}>
+                              <div style={{
+                                width: 44, height: 44, borderRadius: '50%', flexShrink: 0, overflow: 'hidden',
+                                background: `${accent}18`, border: `2px solid ${accent}40`,
+                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                color: accent, fontSize: 15, fontWeight: 800,
+                              }}>
+                                {memberPhoto
+                                  ? <img src={memberPhoto} alt={m.model_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                  : m.model_name[0]}
+                              </div>
+                              <div style={{ position: 'absolute', bottom: -16, left: '50%', transform: 'translateX(-50%)', whiteSpace: 'nowrap' }}>
+                                <span style={{ fontSize: 8, color: '#666', fontWeight: 600 }}>{m.model_name.split(' ')[0]}</span>
+                              </div>
+                              <button
+                                onClick={() => removeMember(group.id, m.model_name)}
+                                disabled={working[rmKey]}
+                                title={`Remove ${m.model_name}`}
+                                style={{
+                                  position: 'absolute', top: -4, right: -4,
+                                  width: 16, height: 16, borderRadius: '50%',
+                                  background: '#1e1e1e', border: '1.5px solid #333',
+                                  color: '#666', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                  cursor: working[rmKey] ? 'not-allowed' : 'pointer', padding: 0,
+                                  fontSize: 9, fontWeight: 900, lineHeight: 1,
+                                  transition: 'all 0.12s',
+                                }}
+                                onMouseEnter={e => { e.currentTarget.style.background = 'rgba(239,68,68,0.2)'; e.currentTarget.style.borderColor = '#EF4444'; e.currentTarget.style.color = '#EF4444' }}
+                                onMouseLeave={e => { e.currentTarget.style.background = '#1e1e1e'; e.currentTarget.style.borderColor = '#333'; e.currentTarget.style.color = '#666' }}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+
+                    <div style={{ marginTop: group.members.length > 0 ? 22 : 0 }} />
+
+                    {/* Add model area */}
+                    {(() => {
+                      const availableToAdd = platformModels.filter(m => !assignedInPlatform.has(m.name))
+                      const addKey         = `add_${group.id}`
+                      const selectedVal    = addSelects[group.id] ?? ''
+                      return (
+                        <div style={{ borderTop: `1px solid ${BORDER}`, paddingTop: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
+                          <div style={{ flex: 1, position: 'relative' }}>
+                            <select
+                              value={selectedVal}
+                              onChange={e => setAddSelects(s => ({ ...s, [group.id]: e.target.value }))}
+                              style={{
+                                width: '100%', appearance: 'none',
+                                background: '#0d0d0d', border: `1px solid ${selectedVal ? accent + '50' : '#2a2a2a'}`,
+                                borderRadius: 8, color: selectedVal ? '#fff' : '#555',
+                                fontSize: 11, padding: '7px 26px 7px 10px',
+                                cursor: 'pointer', outline: 'none', transition: 'border-color 0.15s',
+                              }}
+                            >
+                              <option value="">Add model…</option>
+                              {availableToAdd.map(m => <option key={m.name} value={m.name}>{m.name}</option>)}
+                            </select>
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#555" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+                              style={{ position: 'absolute', right: 9, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}>
+                              <polyline points="6 9 12 15 18 9"/>
+                            </svg>
+                          </div>
+                          <button
+                            onClick={() => addMember(group.id, selectedVal, platform)}
+                            disabled={!selectedVal || working[addKey]}
+                            style={{
+                              width: 30, height: 30, borderRadius: 8, border: 'none', cursor: selectedVal ? 'pointer' : 'not-allowed',
+                              background: selectedVal ? accent : '#1a1a1a',
+                              color: selectedVal ? '#fff' : '#444',
+                              fontSize: 18, fontWeight: 700, flexShrink: 0,
+                              display: 'flex', alignItems: 'center', justifyContent: 'center',
+                              transition: 'all 0.15s',
+                            }}
+                          >
+                            +
+                          </button>
+                        </div>
+                      )
+                    })()}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div>
+      <div style={{ marginBottom: 24 }}>
+        <h2 style={{ color: '#fff', fontSize: 18, fontWeight: 800, margin: '0 0 6px' }}>Swap Groups</h2>
+        <p style={{ color: '#555', fontSize: 13, margin: 0 }}>
+          Organise models into teams for their daily internal swap rotations. OnlyFans and Fansly each have their own 3 teams.
+        </p>
+      </div>
+
+      {loading ? (
+        <div style={{ textAlign: 'center', color: '#555', padding: 40 }}>Loading groups…</div>
+      ) : (
+        <>
+          <PlatformTeamsGrid platform="onlyfans" />
+          <PlatformTeamsGrid platform="fansly" />
+        </>
+      )}
+    </div>
+  )
+}
+
+// (Promo Performance moved to /dashboard/swap-performance)
+

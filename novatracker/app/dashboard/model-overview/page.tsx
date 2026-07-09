@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import { useRefreshKey } from '@/contexts/RefreshContext'
+import { MODELS as MODEL_LIST, TOTAL_ACCOUNTS, MODEL_BY_NAME, MODEL_ACCOUNT_SLOTS } from '@/lib/models.config'
 
 // ── Cost helpers (mirrors running-costs page) ──────────────────────────────────
 interface CostRow {
@@ -29,6 +30,7 @@ interface GGDeal {
   id: number
   model: string
   package_price: number
+  sale_date: string | null
   start_date: string | null
   created_at: string
   status: 'active' | 'completed'
@@ -44,51 +46,40 @@ const BG     = '#0a0a0a'
 const CARD   = '#111'
 const BORDER = '#1e1e1e'
 
-// ── Deal config ───────────────────────────────────────────────────────────────
+// ── Deal config — sourced from central config ─────────────────────────────────
 type SplitDeal  = { type: 'split';  ofMain: number; of2nd: number; fansly: number }
 type SalaryDeal = { type: 'salary'; amount: number }
 type Deal = SplitDeal | SalaryDeal
 
-const MODEL_DEALS: Record<string, Deal> = {
-  Lily:           { type: 'split',  ofMain: 0.50, of2nd: 0.50, fansly: 0.60 },
-  Emily:          { type: 'split',  ofMain: 0.50, of2nd: 0.50, fansly: 0.50 },
-  Sabrina:        { type: 'salary', amount: 1050 },
-  Julia:          { type: 'salary', amount: 700  },
-  Yasmin:         { type: 'salary', amount: 1500 },
-  Mia:            { type: 'salary', amount: 1300 },
-  Olivia:         { type: 'salary', amount: 900  },
-  Rosa:           { type: 'salary', amount: 800  },
-  Luna:           { type: 'salary', amount: 1000 },
-  Rina:           { type: 'salary', amount: 0    },
-  'Yasmin Shami': { type: 'salary', amount: 0    },
-}
+const MODEL_DEALS: Record<string, Deal> = Object.fromEntries(
+  MODEL_LIST.map(m => [m.name, m.deal as Deal])
+)
 
-const PLATFORM_ORDER    = ['onlyfans_main', 'onlyfans_2nd', 'fansly'] as const
-const SHARING_PLATFORMS = ['onlyfans_main', 'fansly'] as const
+const PLATFORM_ORDER    = ['onlyfans_1st', 'onlyfans_2nd', 'fansly_1st'] as const
+const SHARING_PLATFORMS = ['onlyfans_1st', 'fansly_1st'] as const
 type Platform = typeof PLATFORM_ORDER[number]
 
 const PLATFORM_LABEL: Record<Platform, string> = {
-  onlyfans_main: 'OnlyFans',
-  onlyfans_2nd:  'OnlyFans 2nd',
-  fansly:        'Fansly',
+  onlyfans_1st: 'OnlyFans 1st',
+  onlyfans_2nd: 'OnlyFans 2nd',
+  fansly_1st:   'Fansly 1st',
 }
 
 const PLATFORM_COLOR: Record<Platform, string> = {
-  onlyfans_main: '#00AFF0', // OnlyFans light blue
-  onlyfans_2nd:  '#9333EA', // Purple
-  fansly:        '#FF3EA5', // Fansly pink
+  onlyfans_1st: '#00AFF0',
+  onlyfans_2nd: '#9333EA',
+  fansly_1st:   '#FF3EA5',
 }
 
-// Row background tints & left-border accents per platform
 const PLATFORM_ROW_BG: Record<Platform, string> = {
-  onlyfans_main: 'rgba(0,175,240,0.06)',
-  onlyfans_2nd:  'rgba(147,51,234,0.06)',
-  fansly:        'rgba(255,62,165,0.06)',
+  onlyfans_1st: 'rgba(0,175,240,0.06)',
+  onlyfans_2nd: 'rgba(147,51,234,0.06)',
+  fansly_1st:   'rgba(255,62,165,0.06)',
 }
 const PLATFORM_BORDER_COLOR: Record<Platform, string> = {
-  onlyfans_main: 'rgba(0,175,240,0.35)',
-  onlyfans_2nd:  'rgba(147,51,234,0.35)',
-  fansly:        'rgba(255,62,165,0.35)',
+  onlyfans_1st: 'rgba(0,175,240,0.35)',
+  onlyfans_2nd: 'rgba(147,51,234,0.35)',
+  fansly_1st:   'rgba(255,62,165,0.35)',
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -103,8 +94,8 @@ function getVal(platforms: Record<string, { gross: number }>, p: string, gross: 
 
 function agencySplit(deal: Deal, p: Platform): number {
   if (deal.type === 'salary') return 1.0
-  if (p === 'onlyfans_main') return deal.ofMain
-  if (p === 'onlyfans_2nd')  return deal.of2nd
+  if (p === 'onlyfans_1st') return deal.ofMain
+  if (p === 'onlyfans_2nd') return deal.of2nd
   return deal.fansly
 }
 
@@ -154,7 +145,314 @@ function Toggle({ options, value, onChange }: {
   )
 }
 
-// ── Model card ────────────────────────────────────────────────────────────────
+// ── Account data passed into group section ─────────────────────────────────────
+interface AccountData {
+  name: string
+  deal: Deal
+  platforms: Record<string, { gross: number }>
+  runningCost: number
+  ggGrossRevenue: number
+  accountCosts: Record<string, { runningCost: number; staffCost: number; extraCost: number }>
+  photoUrl: string | null
+}
+
+// ── Model group section ────────────────────────────────────────────────────────
+function ModelGroupSection({
+  primaryName, accounts, useGross, showPredicted, dayOfMonth, daysInMonth, photoUrl, showFixedCosts,
+}: {
+  primaryName: string
+  accounts: AccountData[]
+  useGross: boolean
+  showPredicted: boolean
+  dayOfMonth: number
+  daysInMonth: number
+  photoUrl: string | null
+  showFixedCosts: boolean
+}) {
+  const [expanded, setExpanded] = useState(true)
+  const COLS = '200px 1fr 1fr 1fr 1fr 1fr 1fr 1fr'
+
+  function project(v: number) {
+    return dayOfMonth > 0 ? (v / dayOfMonth) * daysInMonth : 0
+  }
+
+  // Compute per-account totals for group header summary using per-platform cost breakdown
+  const groupTotals = accounts.reduce((g, acct) => {
+    const activePlats = PLATFORM_ORDER.filter(p => p in acct.platforms)
+    const plRev   = activePlats.reduce((s, p) => s + getVal(acct.platforms, p, useGross), 0)
+    const plAg    = activePlats.reduce((s, p) => {
+      const rev = getVal(acct.platforms, p, useGross)
+      return s + (acct.deal.type === 'salary' ? rev : rev * agencySplit(acct.deal, p))
+    }, 0)
+    const ggRev     = useGross ? acct.ggGrossRevenue : acct.ggGrossRevenue * NET
+    const salary    = acct.deal.type === 'salary' ? acct.deal.amount : 0
+    const dispAg    = (showPredicted ? project(plAg) : plAg) + ggRev
+    const dispRev   = (showPredicted ? project(plRev) : plRev) + ggRev
+    const acctRunning = showFixedCosts ? activePlats.reduce((s, p) => s + (acct.accountCosts[p]?.runningCost ?? 0), 0) : 0
+    const acctStaff   = activePlats.reduce((s, p) => s + (acct.accountCosts[p]?.staffCost ?? 0), 0)
+    const acctExtra   = activePlats.reduce((s, p) => s + (acct.accountCosts[p]?.extraCost ?? 0), 0)
+    return {
+      revenue: g.revenue + dispRev,
+      agency:  g.agency  + dispAg,
+      costs:   g.costs   + acctRunning + acctStaff + acctExtra + salary,
+      profit:  g.profit  + (dispAg - acctRunning - acctStaff - acctExtra - salary),
+    }
+  }, { revenue: 0, agency: 0, costs: 0, profit: 0 })
+
+  const profitColor = groupTotals.profit >= 0 ? GREEN : RED
+
+  return (
+    <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden', marginBottom: 16 }}>
+
+      {/* ── Group header ── */}
+      <div onClick={() => setExpanded(e => !e)} style={{
+        padding: '18px 24px', cursor: 'pointer',
+        display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap',
+        borderBottom: expanded ? `1px solid ${BORDER}` : 'none',
+        background: '#0d0d0d',
+      }}>
+        {/* Photo + primary name */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: '0 0 auto' }}>
+          {photoUrl ? (
+            <img src={photoUrl} alt={primaryName} style={{ width: 46, height: 46, borderRadius: '50%', objectFit: 'cover', border: `2px solid ${GREEN}44` }} />
+          ) : (
+            <div style={{ width: 46, height: 46, borderRadius: '50%', background: `${GREEN}18`, border: `2px solid ${GREEN}33`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 17, color: GREEN }}>
+              {primaryName[0]}
+            </div>
+          )}
+          <div>
+            <p style={{ margin: 0, color: '#fff', fontSize: 17, fontWeight: 900 }}>{primaryName}</p>
+            <p style={{ margin: '2px 0 0', color: '#444', fontSize: 11 }}>{accounts.length} account{accounts.length > 1 ? 's' : ''}</p>
+          </div>
+        </div>
+
+        {/* Account badges */}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {accounts.map(acct => (
+            <div key={acct.name} style={{ background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 8, padding: '3px 10px' }}>
+              <span style={{ color: '#666', fontSize: 11, fontWeight: 600 }}>
+                {acct.name}
+                {MODEL_BY_NAME[acct.name]?.accountLabel ? ` · ${MODEL_BY_NAME[acct.name].accountLabel}` : ''}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {/* Group totals */}
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 28, alignItems: 'center' }}>
+          {[
+            { label: 'Revenue',    value: fmt(groupTotals.revenue), color: '#fff'  },
+            { label: 'Agency',     value: fmt(groupTotals.agency),  color: ORANGE  },
+            { label: 'Net Profit', value: fmt(groupTotals.profit),  color: profitColor },
+          ].map(({ label, value, color }) => (
+            <div key={label} style={{ textAlign: 'right' }}>
+              <p style={{ margin: 0, color: '#555', fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.6 }}>{label}</p>
+              <p style={{ margin: '2px 0 0', color, fontSize: 16, fontWeight: 800, fontFamily: 'monospace' }}>{value}</p>
+            </div>
+          ))}
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#444" strokeWidth="2" strokeLinecap="round"
+            style={{ transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s', flexShrink: 0 }}>
+            <path d="M3 6l5 5 5-5"/>
+          </svg>
+        </div>
+      </div>
+
+      {/* ── Expanded: each account ── */}
+      {expanded && (() => {
+        const HEADERS = ['Account / Platform', 'Gross Revenue', 'Net Revenue', 'Agency Share', 'Running Costs', 'Staff Costs', 'Extra Costs', 'Profit']
+        const HEADER_COLORS = ['#444','#444','#444', ORANGE, RED, '#818CF8', '#6366F1', GREEN]
+
+        // Group totals for footer
+        let gGross = 0, gNet = 0, gAgency = 0, gRunning = 0, gStaff = 0, gExtra = 0, gSalary = 0, gGGRev = 0
+
+        const accountSections = accounts.map(acct => {
+          const activePlats = PLATFORM_ORDER.filter(p => p in acct.platforms)
+          if (activePlats.length === 0) return null
+
+          const ggRev   = useGross ? acct.ggGrossRevenue : acct.ggGrossRevenue * NET
+          const salary  = acct.deal.type === 'salary' ? acct.deal.amount : 0
+          const perPlat = activePlats.map(p => {
+            const revenue   = getVal(acct.platforms, p, useGross)
+            const agencyPct = agencySplit(acct.deal, p)
+            const agencyRev = acct.deal.type === 'salary' ? revenue : revenue * agencyPct
+            return { p, revenue, agencyRev, agencyPct }
+          })
+
+          const acctGross   = perPlat.reduce((s, x) => s + (showPredicted ? project(x.revenue) : x.revenue), 0)
+          const acctNet     = acctGross * NET
+          const acctAgency  = perPlat.reduce((s, x) => s + (showPredicted ? project(x.agencyRev) : x.agencyRev), 0) + ggRev
+          const acctRunning = showFixedCosts
+            ? activePlats.reduce((s, p) => s + (acct.accountCosts[p]?.runningCost ?? 0), 0)
+            : 0
+          const acctStaff  = activePlats.reduce((s, p) => s + (acct.accountCosts[p]?.staffCost ?? 0), 0)
+          const acctExtra      = activePlats.reduce((s, p) => s + (acct.accountCosts[p]?.extraCost ?? 0), 0)
+          const acctProfit     = acctAgency - acctRunning - acctStaff - acctExtra - salary
+
+          gGross   += acctGross
+          gNet     += acctNet
+          gAgency  += acctAgency
+          gRunning += acctRunning
+          gStaff   += acctStaff
+          gExtra   += acctExtra
+          gSalary  += salary
+          gGGRev   += ggRev
+
+          const acctProfColor = acctProfit >= 0 ? GREEN : RED
+
+          return (
+            <div key={acct.name}>
+              {/* Account sub-header */}
+              <div style={{ padding: '10px 24px', background: '#111', borderBottom: `1px solid ${BORDER}`, display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 3, height: 16, borderRadius: 999, background: '#333' }} />
+                <span style={{ color: '#fff', fontSize: 13, fontWeight: 800 }}>{acct.name}</span>
+                {MODEL_BY_NAME[acct.name]?.accountLabel && (
+                  <span style={{ background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 6, color: '#555', fontSize: 10, fontWeight: 600, padding: '2px 7px' }}>
+                    {MODEL_BY_NAME[acct.name].accountLabel}
+                  </span>
+                )}
+                {acct.deal.type === 'salary' && acct.deal.amount > 0 && (
+                  <span style={{ color: RED, fontSize: 11, marginLeft: 'auto' }}>−{fmt(salary)}/mo salary</span>
+                )}
+              </div>
+
+              {/* Platform rows */}
+              {perPlat.map(({ p, revenue, agencyRev, agencyPct }, i) => {
+                const gross      = showPredicted ? project(revenue) : revenue
+                const net        = gross * NET
+                const dAgency    = showPredicted ? project(agencyRev) : agencyRev
+                const { runningCost: rc, staffCost, extraCost } = acct.accountCosts[p] ?? { runningCost: 0, staffCost: 0, extraCost: 0 }
+                const runningCost = showFixedCosts ? rc : 0
+                const platProfit  = dAgency - runningCost - staffCost - extraCost
+                const pColor     = PLATFORM_COLOR[p]
+                const profC      = platProfit >= 0 ? GREEN : RED
+                const isLast     = i === perPlat.length - 1
+
+                return (
+                  <div key={p} style={{ display: 'grid', gridTemplateColumns: COLS, padding: '12px 24px 12px 40px', borderBottom: isLast && ggRev === 0 ? 'none' : `1px solid ${BORDER}`, borderLeft: `3px solid ${PLATFORM_BORDER_COLOR[p]}`, background: PLATFORM_ROW_BG[p], alignItems: 'center' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: pColor + '18', border: `1px solid ${pColor}40`, borderRadius: 7, padding: '3px 9px' }}>
+                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: pColor, display: 'inline-block' }} />
+                        <span style={{ color: pColor, fontSize: 11, fontWeight: 700 }}>{PLATFORM_LABEL[p]}</span>
+                      </div>
+                      <span style={{ color: '#444', fontSize: 10 }}>{platformDealLabel(acct.deal, p)} agency</span>
+                    </div>
+                    <p style={{ margin: 0, color: '#fff', fontSize: 12, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(gross)}</p>
+                    <p style={{ margin: 0, color: '#aaa', fontSize: 12, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(net)}</p>
+                    <div style={{ textAlign: 'right' }}>
+                      <p style={{ margin: 0, color: ORANGE, fontSize: 12, fontWeight: 700, fontFamily: 'monospace' }}>{fmtDec(dAgency)}</p>
+                      <p style={{ margin: '1px 0 0', color: '#444', fontSize: 9 }}>{Math.round(agencyPct * 100)}% of {useGross ? 'gross' : 'net'}</p>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      {runningCost > 0 ? <p style={{ margin: 0, color: RED, fontSize: 12, fontWeight: 700, fontFamily: 'monospace' }}>−{fmt(runningCost)}</p>
+                                       : <p style={{ margin: 0, color: '#333', fontSize: 11, fontStyle: 'italic' }}>—</p>}
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      {staffCost > 0 ? <p style={{ margin: 0, color: '#818CF8', fontSize: 12, fontWeight: 700, fontFamily: 'monospace' }}>−{fmt(staffCost)}</p>
+                                     : <p style={{ margin: 0, color: '#333', fontSize: 11, fontStyle: 'italic' }}>—</p>}
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      {extraCost > 0 ? <p style={{ margin: 0, color: '#6366F1', fontSize: 12, fontWeight: 700, fontFamily: 'monospace' }}>−{fmt(extraCost)}</p>
+                                     : <p style={{ margin: 0, color: '#333', fontSize: 11, fontStyle: 'italic' }}>—</p>}
+                    </div>
+                    <div style={{ textAlign: 'right', background: profC + '10', border: `1px solid ${profC}25`, borderRadius: 7, padding: '5px 9px' }}>
+                      <p style={{ margin: 0, color: profC, fontSize: 12, fontWeight: 800, fontFamily: 'monospace' }}>{platProfit >= 0 ? '+' : ''}{fmt(platProfit)}</p>
+                    </div>
+                  </div>
+                )
+              })}
+
+              {/* GG row for this account (if any) */}
+              {ggRev > 0 && (
+                <div style={{ display: 'grid', gridTemplateColumns: COLS, padding: '10px 24px 10px 40px', borderBottom: `1px solid ${BORDER}`, background: GOLD + '06', borderLeft: `3px solid ${GOLD}44`, alignItems: 'center' }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: GOLD + '15', border: `1px solid ${GOLD}35`, borderRadius: 7, padding: '3px 9px', width: 'fit-content' }}>
+                    <span style={{ fontSize: 12 }}>⭐</span>
+                    <span style={{ color: GOLD, fontSize: 11, fontWeight: 700 }}>GG Selling</span>
+                  </div>
+                  <p style={{ margin: 0, color: GOLD, fontSize: 12, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(acct.ggGrossRevenue)}</p>
+                  <p style={{ margin: 0, color: GOLD, fontSize: 12, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(ggRev)}</p>
+                  <p style={{ margin: 0, color: GOLD, fontSize: 12, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(ggRev)}</p>
+                  <p style={{ margin: 0, color: '#333', fontSize: 11, fontStyle: 'italic', textAlign: 'right' }}>—</p>
+                  <p style={{ margin: 0, color: '#333', fontSize: 11, fontStyle: 'italic', textAlign: 'right' }}>—</p>
+                  <p style={{ margin: 0, color: '#333', fontSize: 11, fontStyle: 'italic', textAlign: 'right' }}>—</p>
+                  <p style={{ margin: 0, color: GOLD, fontSize: 12, fontWeight: 800, fontFamily: 'monospace', textAlign: 'right' }}>+{fmt(ggRev)}</p>
+                </div>
+              )}
+
+              {/* Account subtotal */}
+              <div style={{ display: 'grid', gridTemplateColumns: COLS, padding: '10px 24px 10px 40px', background: '#0d0d0d', borderBottom: `2px solid ${acctProfColor}18`, alignItems: 'center' }}>
+                <p style={{ margin: 0, color: '#444', fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.6 }}>
+                  {acct.name} total{salary > 0 ? ` · −${fmt(salary)} salary` : ''}
+                </p>
+                <p style={{ margin: 0, color: '#ccc', fontSize: 12, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmt(acctGross)}</p>
+                <p style={{ margin: 0, color: '#888', fontSize: 12, fontFamily: 'monospace', textAlign: 'right' }}>{fmt(acctNet)}</p>
+                <p style={{ margin: 0, color: ORANGE, fontSize: 12, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmt(acctAgency)}</p>
+                <div style={{ textAlign: 'right' }}>
+                  {acctRunning > 0 ? <p style={{ margin: 0, color: RED, fontSize: 12, fontFamily: 'monospace' }}>−{fmt(acctRunning)}</p>
+                                   : <p style={{ margin: 0, color: '#333', fontSize: 11, fontStyle: 'italic' }}>—</p>}
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  {acctStaff > 0 ? <p style={{ margin: 0, color: '#818CF8', fontSize: 12, fontFamily: 'monospace' }}>−{fmt(acctStaff)}</p>
+                                 : <p style={{ margin: 0, color: '#333', fontSize: 11, fontStyle: 'italic' }}>—</p>}
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  {acctExtra > 0 ? <p style={{ margin: 0, color: '#6366F1', fontSize: 12, fontFamily: 'monospace' }}>−{fmt(acctExtra)}</p>
+                                 : <p style={{ margin: 0, color: '#333', fontSize: 11, fontStyle: 'italic' }}>—</p>}
+                </div>
+                <div style={{ textAlign: 'right', background: acctProfColor + '12', border: `1px solid ${acctProfColor}30`, borderRadius: 7, padding: '5px 9px' }}>
+                  <p style={{ margin: 0, color: acctProfColor, fontSize: 13, fontWeight: 900, fontFamily: 'monospace' }}>{acctProfit >= 0 ? '+' : ''}{fmt(acctProfit)}</p>
+                </div>
+              </div>
+            </div>
+          )
+        })
+
+        const gProfit    = gAgency - gRunning - gStaff - gExtra - gSalary
+        const gProfColor = gProfit >= 0 ? GREEN : RED
+
+        return (
+          <div>
+            {/* Column headers */}
+            <div style={{ display: 'grid', gridTemplateColumns: COLS, padding: '8px 24px', borderBottom: `1px solid ${BORDER}`, background: '#0a0a0a' }}>
+              {HEADERS.map((h, i) => (
+                <p key={h} style={{ margin: 0, color: HEADER_COLORS[i], fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, textAlign: i === 0 ? 'left' : 'right' }}>{h}</p>
+              ))}
+            </div>
+
+            {accountSections}
+
+            {/* Group total */}
+            <div style={{ display: 'grid', gridTemplateColumns: COLS, padding: '16px 24px', background: '#0a0a0a', borderTop: `2px solid ${gProfColor}30`, alignItems: 'center' }}>
+              <div>
+                <p style={{ margin: 0, color: '#888', fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.8 }}>{primaryName} Total</p>
+                <p style={{ margin: '2px 0 0', color: '#444', fontSize: 10 }}>{accounts.length} account{accounts.length > 1 ? 's' : ''} combined{gSalary > 0 ? ` · −${fmt(gSalary)} salary` : ''}</p>
+              </div>
+              <p style={{ margin: 0, color: '#fff', fontSize: 13, fontWeight: 800, fontFamily: 'monospace', textAlign: 'right' }}>{fmt(gGross)}</p>
+              <p style={{ margin: 0, color: '#aaa', fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmt(gNet)}</p>
+              <p style={{ margin: 0, color: ORANGE, fontSize: 13, fontWeight: 800, fontFamily: 'monospace', textAlign: 'right' }}>{fmt(gAgency)}</p>
+              <div style={{ textAlign: 'right' }}>
+                {gRunning > 0 ? <p style={{ margin: 0, color: RED, fontSize: 13, fontWeight: 800, fontFamily: 'monospace' }}>−{fmt(gRunning)}</p>
+                              : <p style={{ margin: 0, color: '#333', fontSize: 12, fontStyle: 'italic' }}>—</p>}
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                {gStaff > 0 ? <p style={{ margin: 0, color: '#818CF8', fontSize: 13, fontWeight: 800, fontFamily: 'monospace' }}>−{fmt(gStaff)}</p>
+                            : <p style={{ margin: 0, color: '#333', fontSize: 12, fontStyle: 'italic' }}>—</p>}
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                {gExtra > 0 ? <p style={{ margin: 0, color: '#6366F1', fontSize: 13, fontWeight: 800, fontFamily: 'monospace' }}>−{fmt(gExtra)}</p>
+                            : <p style={{ margin: 0, color: '#333', fontSize: 12, fontStyle: 'italic' }}>—</p>}
+              </div>
+              <div style={{ textAlign: 'right', background: gProfColor + '15', border: `1px solid ${gProfColor}40`, borderRadius: 9, padding: '8px 12px' }}>
+                <p style={{ margin: 0, color: gProfColor, fontSize: 16, fontWeight: 900, fontFamily: 'monospace' }}>{gProfit >= 0 ? '+' : ''}{fmt(gProfit)}</p>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+    </div>
+  )
+}
+
+// ── Old ModelCard (kept for reference, replaced by ModelGroupSection) ──────────
 function ModelCard({
   model, deal, platforms, useGross, showPredicted, dayOfMonth, daysInMonth, runningCost, ggGrossRevenue, accountCosts, photoUrl,
 }: {
@@ -167,7 +465,7 @@ function ModelCard({
   daysInMonth: number
   runningCost: number
   ggGrossRevenue: number
-  accountCosts: Record<string, { overhead: number; modelCost: number }>
+  accountCosts: Record<string, { runningCost: number; staffCost: number; extraCost: number }>
   photoUrl?: string | null
 }) {
   const [expanded, setExpanded] = useState(true)
@@ -245,7 +543,14 @@ function ModelCard({
             </div>
           )}
           <div>
-            <p style={{ margin: 0, color: '#fff', fontSize: 15, fontWeight: 800 }}>{model}</p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <p style={{ margin: 0, color: '#fff', fontSize: 15, fontWeight: 800 }}>{model}</p>
+              {MODEL_BY_NAME[model]?.parentModel && (
+                <span style={{ background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 6, color: '#555', fontSize: 10, fontWeight: 600, padding: '2px 7px', letterSpacing: 0.3 }}>
+                  {MODEL_BY_NAME[model].parentModel} {MODEL_BY_NAME[model].accountLabel}
+                </span>
+              )}
+            </div>
             <p style={{ margin: '2px 0 0', color: '#555', fontSize: 11 }}>{dealBadge}</p>
           </div>
         </div>
@@ -298,8 +603,8 @@ function ModelCard({
         const totGross    = activePlatforms.reduce((s, p) => { const g = platforms[p]?.gross ?? 0; return s + (showPredicted ? project(g) : g) }, 0)
         const totNet      = totGross * NET
         const totAgency   = perPlatform.reduce((s, { agencyRev }) => s + (showPredicted ? project(agencyRev) : agencyRev), 0) + ggRevenue
-        const totOverhead = activePlatforms.reduce((s, p) => s + (accountCosts[p]?.overhead ?? 0), 0)
-        const totMCost    = activePlatforms.reduce((s, p) => s + (accountCosts[p]?.modelCost ?? 0), 0)
+        const totOverhead = activePlatforms.reduce((s, p) => s + ((accountCosts[p]?.runningCost ?? 0) + (accountCosts[p]?.staffCost ?? 0)), 0)
+        const totMCost    = activePlatforms.reduce((s, p) => s + (accountCosts[p]?.extraCost ?? 0), 0)
         const totCombined = totOverhead + totMCost
         // Net profit = total agency − all costs − salary
         const totProfit   = totAgency - totCombined - salary
@@ -321,7 +626,9 @@ function ModelCard({
               const dAgencyRev   = showPredicted ? project(agencyRev) : agencyRev
               const isLast       = i === perPlatform.length - 1 && ggRevenue === 0
               const pColor       = PLATFORM_COLOR[p]
-              const { overhead, modelCost } = accountCosts[p] ?? { overhead: 0, modelCost: 0 }
+              const { runningCost: rc, staffCost: sc, extraCost: ec } = accountCosts[p] ?? { runningCost: 0, staffCost: 0, extraCost: 0 }
+              const overhead     = rc + sc
+              const modelCost    = ec
               const combined     = overhead + modelCost
               const acctProfit   = dAgencyRev - combined
               const profColor    = acctProfit >= 0 ? GREEN : RED
@@ -393,25 +700,23 @@ function ModelCard({
               )
             })}
 
-            {/* GG Selling row */}
-            {ggRevenue > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: COLS, padding: '12px 24px', borderTop: `1px solid ${BORDER}`, background: GOLD + '08', borderLeft: `3px solid ${GOLD}55`, alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: GOLD + '18', border: `1px solid ${GOLD}40`, borderRadius: 8, padding: '4px 10px' }}>
-                    <span style={{ fontSize: 13 }}>⭐</span>
-                    <span style={{ color: GOLD, fontSize: 12, fontWeight: 700 }}>GG Selling</span>
-                  </div>
-                  <p style={{ margin: 0, color: '#555', fontSize: 10 }}>100% agency</p>
+            {/* GG Selling row — always visible */}
+            <div style={{ display: 'grid', gridTemplateColumns: COLS, padding: '12px 24px', borderTop: `1px solid ${BORDER}`, background: GOLD + '08', borderLeft: `3px solid ${GOLD}55`, alignItems: 'center' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: GOLD + '18', border: `1px solid ${GOLD}40`, borderRadius: 8, padding: '4px 10px' }}>
+                  <span style={{ fontSize: 13 }}>⭐</span>
+                  <span style={{ color: GOLD, fontSize: 12, fontWeight: 700 }}>GG Selling</span>
                 </div>
-                <p style={{ margin: 0, color: GOLD, fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(ggGrossRevenue)}</p>
-                <p style={{ margin: 0, color: GOLD, fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(ggRevenue)}</p>
-                <p style={{ margin: 0, color: GOLD, fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(ggRevenue)}</p>
-                <p style={{ margin: 0, color: '#444', fontSize: 12, fontStyle: 'italic', textAlign: 'right' }}>—</p>
-                <p style={{ margin: 0, color: '#444', fontSize: 12, fontStyle: 'italic', textAlign: 'right' }}>—</p>
-                <p style={{ margin: 0, color: '#888', fontSize: 13, fontFamily: 'monospace', textAlign: 'right' }}>—</p>
-                <p style={{ margin: 0, color: GOLD, fontSize: 13, fontWeight: 800, fontFamily: 'monospace', textAlign: 'right' }}>+{fmt(ggRevenue)}</p>
+                <p style={{ margin: 0, color: '#555', fontSize: 10 }}>100% agency</p>
               </div>
-            )}
+              <p style={{ margin: 0, color: ggGrossRevenue > 0 ? GOLD : '#444', fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(ggGrossRevenue)}</p>
+              <p style={{ margin: 0, color: ggRevenue > 0 ? GOLD : '#444', fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(ggRevenue)}</p>
+              <p style={{ margin: 0, color: ggRevenue > 0 ? GOLD : '#444', fontSize: 13, fontWeight: 700, fontFamily: 'monospace', textAlign: 'right' }}>{fmtDec(ggRevenue)}</p>
+              <p style={{ margin: 0, color: '#444', fontSize: 12, fontStyle: 'italic', textAlign: 'right' }}>—</p>
+              <p style={{ margin: 0, color: '#444', fontSize: 12, fontStyle: 'italic', textAlign: 'right' }}>—</p>
+              <p style={{ margin: 0, color: '#888', fontSize: 13, fontFamily: 'monospace', textAlign: 'right' }}>—</p>
+              <p style={{ margin: 0, color: ggRevenue > 0 ? GOLD : '#444', fontSize: 13, fontWeight: 800, fontFamily: 'monospace', textAlign: 'right' }}>{ggRevenue > 0 ? `+${fmt(ggRevenue)}` : '$0'}</p>
+            </div>
 
             {/* ── Model Total P&L row ── */}
             <div style={{ display: 'grid', gridTemplateColumns: COLS, padding: '14px 24px', background: '#0d0d0d', borderTop: `2px solid ${totProfColor}22`, alignItems: 'center' }}>
@@ -455,6 +760,7 @@ export default function ModelOverviewPage() {
   const [loading, setLoading]         = useState(true)
   const [useGross, setUseGross]       = useState(false)
   const [viewMode, setViewMode]       = useState<'actual' | 'predicted' | 'last_month'>('actual')
+  const [showFixedCosts, setShowFixedCosts] = useState(true)
 
   useEffect(() => {
     fetch('/api/auth/me')
@@ -507,12 +813,13 @@ export default function ModelOverviewPage() {
   const lmEnd   = new Date(now2.getFullYear(), now2.getMonth(), 0)
   const lmStartStr = `${lmStart.getFullYear()}-${String(lmStart.getMonth()+1).padStart(2,'0')}-01`
   const lmEndStr   = `${lmEnd.getFullYear()}-${String(lmEnd.getMonth()+1).padStart(2,'0')}-${String(lmEnd.getDate()).padStart(2,'0')}`
-  const activeGGDeals = isLastMonth
-    ? ggDeals.filter(d => {
-        const dt = (d.start_date ?? d.created_at.slice(0, 10))
-        return dt >= lmStartStr && dt <= lmEndStr
-      })
-    : ggDeals
+  const thisMonthStart = `${now2.getFullYear()}-${String(now2.getMonth()+1).padStart(2,'0')}-01`
+  const thisMonthEnd   = `${now2.getFullYear()}-${String(now2.getMonth()+1).padStart(2,'0')}-${String(new Date(now2.getFullYear(), now2.getMonth()+1, 0).getDate()).padStart(2,'0')}`
+  const activeGGDeals = ggDeals.filter(d => {
+    const dt = d.sale_date ?? d.created_at.slice(0, 10)
+    if (isLastMonth) return dt >= lmStartStr && dt <= lmEndStr
+    return dt >= thisMonthStart && dt <= thisMonthEnd
+  })
 
   // Staff & cost month key
   const activeCostMonth = isLastMonth ? lmStart : now2
@@ -535,19 +842,14 @@ export default function ModelOverviewPage() {
   })
   const generalMonthly = activeCosts.filter(c => c.cost_type === 'general').reduce((s, c) => s + toMonthly(c.amount, c.frequency), 0)
 
-  // Count total OF Main + Fansly account slots across all models from active revenue data
-  const totalSharingAccounts = models.reduce((sum, model) => {
-    const platforms = activeData[model] ?? {}
-    return sum + SHARING_PLATFORMS.filter(p => p in platforms).length
-  }, 0)
-
-  const generalPerAccount = totalSharingAccounts > 0 ? generalMonthly / totalSharingAccounts : 0
+  // Divide costs across all 23 account slots (defined in models.config.ts)
+  const generalPerAccount = generalMonthly / TOTAL_ACCOUNTS
 
   // Staff costs for the active month (current or last)
   const totalStaffMonthly = staffPay
     .filter(r => r.month_key === activeStaffKey)
     .reduce((s, r) => s + (r.total_pay ?? 0), 0)
-  const staffPerAccount   = totalSharingAccounts > 0 ? totalStaffMonthly / totalSharingAccounts : 0
+  const staffPerAccount = totalStaffMonthly / TOTAL_ACCOUNTS
 
   // GG Selling — filtered to active period
   const ggGrossByModel: Record<string, number> = {}
@@ -563,36 +865,37 @@ export default function ModelOverviewPage() {
       .reduce((s, c) => s + toMonthly(c.amount, c.frequency), 0)
   }
 
-  // Total overhead per model = (general running costs + staff costs) per account × number of accounts + model-specific costs
+  // Total overhead per model = (general + staff cost per slot) × this model's slots + model-specific costs
   function runningCostForModel(model: string): number {
-    const platforms = activeData[model] ?? {}
-    const numSharingAccounts = SHARING_PLATFORMS.filter(p => p in platforms).length
-    return ((generalPerAccount + staffPerAccount) * numSharingAccounts) + modelSpecificCost(model)
+    const slots = MODEL_ACCOUNT_SLOTS[model] ?? 0
+    return ((generalPerAccount + staffPerAccount) * slots) + modelSpecificCost(model)
   }
 
-  // Per-account cost breakdown — returns { overhead, modelCost } per platform.
-  //   overhead  = (all running costs + all staff costs) ÷ total sharing accounts (÷ 16)
-  //             = 0 for non-sharing accounts (OF 2nd)
-  //   modelCost = model-specific costs tagged to this platform (or split evenly if 'both')
-  function accountCostMap(model: string): Record<string, { overhead: number; modelCost: number }> {
+  // Per-account cost breakdown — returns { runningCost, staffCost, extraCost } per platform.
+  // onlyfans_2nd and other non-primary platforms get zero costs (outsourced / no overhead).
+  function accountCostMap(model: string): Record<string, { runningCost: number; staffCost: number; extraCost: number }> {
     const platforms  = activeData[model] ?? {}
-    const numSharing = SHARING_PLATFORMS.filter(p => p in platforms).length
+    const modelCfg   = MODEL_BY_NAME[model]
+    const numSharing = modelCfg ? modelCfg.platforms.filter(p => (SHARING_PLATFORMS as readonly string[]).includes(p)).length : 1
     const modelCosts = activeCosts.filter(c => c.cost_type === 'model' && c.model_name === model)
-    const result: Record<string, { overhead: number; modelCost: number }> = {}
+    const result: Record<string, { runningCost: number; staffCost: number; extraCost: number }> = {}
     for (const p of PLATFORM_ORDER) {
       if (!(p in platforms)) continue
       const isSharing = (SHARING_PLATFORMS as readonly string[]).includes(p)
-      // Overheads: (running costs + staff costs) ÷ 16 sharing accounts
-      const overhead  = isSharing ? (generalPerAccount + staffPerAccount) : 0
-      // Model-specific costs: tagged to this platform, or split evenly if 'both' / untagged
-      const modelCost = modelCosts.reduce((s, c) => {
+      if (!isSharing) {
+        result[p] = { runningCost: 0, staffCost: 0, extraCost: 0 }
+        continue
+      }
+      const runningCost = generalPerAccount
+      const staffCost   = staffPerAccount
+      const extraCost   = modelCosts.reduce((s, c) => {
         const ap = c.account_platform ?? 'both'
-        if (ap === 'both')                              return s + toMonthly(c.amount, c.frequency) / Math.max(numSharing, 1)
-        if (ap === 'onlyfans' && p === 'onlyfans_main') return s + toMonthly(c.amount, c.frequency)
-        if (ap === 'fansly'   && p === 'fansly')        return s + toMonthly(c.amount, c.frequency)
+        if (ap === 'both')                               return s + toMonthly(c.amount, c.frequency) / Math.max(numSharing, 1)
+        if (ap === 'onlyfans' && p === 'onlyfans_1st')  return s + toMonthly(c.amount, c.frequency)
+        if (ap === 'fansly'   && p === 'fansly_1st')    return s + toMonthly(c.amount, c.frequency)
         return s
       }, 0)
-      result[p] = { overhead, modelCost }
+      result[p] = { runningCost, staffCost, extraCost }
     }
     return result
   }
@@ -678,14 +981,14 @@ export default function ModelOverviewPage() {
               value={fmt(grandAgency)}
               color={ORANGE}
             />
-            {totalGGRevenue > 0 && (
-              <Chip
-                label="GG Selling"
-                value={fmt(totalGGRevenue)}
-                color={GOLD}
-                sub={`${Object.keys(ggGrossByModel).join(', ')} · ${useGross ? 'gross' : 'net ×80%'}`}
-              />
-            )}
+            <Chip
+              label="GG Selling"
+              value={totalGGRevenue > 0 ? fmt(totalGGRevenue) : '$0'}
+              color={GOLD}
+              sub={totalGGRevenue > 0
+                ? `${Object.keys(ggGrossByModel).join(', ')} · ${useGross ? 'gross' : 'net ×80%'}`
+                : isLastMonth ? 'No GG sales last month' : 'No GG sales this month'}
+            />
             {totalOverhead > 0 && (
               <Chip
                 label="Monthly Overhead"
@@ -824,30 +1127,103 @@ export default function ModelOverviewPage() {
             </table>
           </div>
 
-          {/* ── Per-model cards ── */}
-          <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          {/* ── Per-model grouped sections ── */}
+          <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
             <h2 style={{ margin: 0, fontSize: 13, fontWeight: 700, color: '#555', textTransform: 'uppercase', letterSpacing: 0.8 }}>
-              Per-Account Breakdown
+              Per-Model Breakdown
             </h2>
-            <span style={{ color: '#444', fontSize: 12 }}>Click any model to expand / collapse</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+              {/* Fixed costs toggle */}
+              <button
+                onClick={() => setShowFixedCosts(v => !v)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 10,
+                  background: showFixedCosts ? '#1a1a1a' : '#0d1f0d',
+                  border: `1px solid ${showFixedCosts ? '#2a2a2a' : GREEN + '40'}`,
+                  borderRadius: 10, padding: '7px 14px', cursor: 'pointer',
+                }}
+              >
+                {/* pill toggle */}
+                <div style={{
+                  width: 34, height: 18, borderRadius: 999, position: 'relative',
+                  background: showFixedCosts ? RED + '55' : '#222',
+                  border: `1px solid ${showFixedCosts ? RED + '44' : '#333'}`,
+                  transition: 'background 0.2s',
+                }}>
+                  <div style={{
+                    position: 'absolute', top: 2, left: showFixedCosts ? 16 : 2,
+                    width: 12, height: 12, borderRadius: '50%',
+                    background: showFixedCosts ? RED : '#444',
+                    transition: 'left 0.2s, background 0.2s',
+                  }} />
+                </div>
+                <div>
+                  <p style={{ margin: 0, color: showFixedCosts ? '#ccc' : '#555', fontSize: 11, fontWeight: 700 }}>
+                    Running Costs {showFixedCosts ? 'Applied' : 'Hidden'}
+                  </p>
+                  <p style={{ margin: '1px 0 0', color: '#444', fontSize: 10 }}>
+                    {showFixedCosts ? 'Fixed overhead included per model' : 'Per-model view only · totals unchanged'}
+                  </p>
+                </div>
+              </button>
+              <span style={{ color: '#444', fontSize: 12 }}>Click any model to expand / collapse</span>
+            </div>
           </div>
 
-          {models.map(model => (
-            <ModelCard
-              key={model}
-              model={model}
-              deal={MODEL_DEALS[model]}
-              platforms={activeData[model] ?? {}}
-              useGross={useGross}
-              showPredicted={showPredicted}
-              dayOfMonth={activeDayOfMonth}
-              daysInMonth={activeDaysInMonth}
-              runningCost={runningCostForModel(model)}
-              ggGrossRevenue={ggGrossByModel[model] ?? 0}
-              accountCosts={accountCostMap(model)}
-              photoUrl={photos[model] ?? null}
-            />
-          ))}
+          {MODEL_LIST.filter(m => !m.parentModel).map(primary => {
+            const groupAccounts = MODEL_LIST.filter(m => m.name === primary.name || m.parentModel === primary.name)
+
+            // Platforms exclusively owned by child accounts (not in primary's config)
+            const primaryCfgPlats = new Set(MODEL_BY_NAME[primary.name]?.platforms ?? [])
+            const childExclusivePlats = new Set(
+              groupAccounts
+                .filter(a => a.parentModel === primary.name)
+                .flatMap(a => MODEL_BY_NAME[a.name]?.platforms ?? [])
+                .filter(p => !primaryCfgPlats.has(p as never))
+            )
+
+            const accountData: AccountData[] = groupAccounts.map(m => {
+              const ownRevData     = activeData[m.name] ?? {}
+              const parentCfgPlats = m.parentModel ? new Set(MODEL_BY_NAME[m.parentModel]?.platforms ?? []) : new Set<string>()
+              const parentRevData  = m.parentModel ? (activeData[m.parentModel] ?? {}) : {}
+              const configPlats    = MODEL_BY_NAME[m.name]?.platforms ?? []
+
+              const platforms: Record<string, { gross: number }> = {}
+              for (const p of configPlats as string[]) {
+                // Primary: skip platforms exclusively owned by a child account
+                if (!m.parentModel && childExclusivePlats.has(p as never)) continue
+                if (p in ownRevData) {
+                  platforms[p] = ownRevData[p]
+                } else if (m.parentModel && !parentCfgPlats.has(p) && p in parentRevData) {
+                  // Child account: fall back to parent's revenue only for platforms the parent doesn't claim itself
+                  platforms[p] = parentRevData[p]
+                }
+              }
+
+              return {
+                name: m.name,
+                deal: MODEL_DEALS[m.name],
+                platforms,
+                runningCost: runningCostForModel(m.name),
+                ggGrossRevenue: ggGrossByModel[m.name] ?? 0,
+                accountCosts: accountCostMap(m.name),
+                photoUrl: photos[m.name] ?? null,
+              }
+            })
+            return (
+              <ModelGroupSection
+                key={primary.name}
+                primaryName={primary.name}
+                accounts={accountData}
+                useGross={useGross}
+                showPredicted={showPredicted}
+                dayOfMonth={activeDayOfMonth}
+                daysInMonth={activeDaysInMonth}
+                photoUrl={photos[primary.name] ?? null}
+                showFixedCosts={showFixedCosts}
+              />
+            )
+          })}
 
           {/* ── Legend ── */}
           <div style={{ marginTop: 24, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>

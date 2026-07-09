@@ -11,10 +11,16 @@ const CREATOR_MAP: Record<string, string> = {
   'Emily Cuddly': 'Emily',
   'Lily Shaw': 'Lily',
   'Mia Gray': 'Mia',
+  'Mia': 'Mia',
   'Julia Harper': 'Julia',
   'Luna Ivy': 'Luna',
   'Rina': 'Rina',
   'Yasmin Shami': 'Yasmin Shami',
+  'Madison': 'Madison',
+  'Ami': 'Ami',
+  'Amira': 'Amira',
+  'Rose': 'Rose',
+  'Rosie': 'Rosie',
 }
 
 function parseNum(val: unknown): number {
@@ -64,7 +70,7 @@ function categoriseOF(desc: string): 'subscription' | 'tips' | 'messages' | 'pos
 export async function POST(request: NextRequest) {
   const formData = await request.formData()
   const file = formData.get('file') as File | null
-  const platform = (formData.get('platform') as string) || 'onlyfans_main'
+  const platform = (formData.get('platform') as string) || 'onlyfans_1st'
   const modelOverride = (formData.get('model') as string) || null
 
   if (!file) return Response.json({ error: 'No file provided' }, { status: 400 })
@@ -103,7 +109,10 @@ export async function POST(request: NextRequest) {
     for (const row of rows) {
       const date = parseOFDate(row['Date'])
       if (!date) continue
-      const gross = parseNum(row['Gross Amount'])
+      // OF's "Gross Amount" column = creator's earnings AFTER OF's 20% cut.
+      // Divide by 0.8 to store true gross (fan payment) so the Gross/Net toggle works correctly.
+      const net   = parseNum(row['Gross Amount'])
+      const gross = net / 0.8
       const desc = String(row['Description'] ?? '')
       const cat = categoriseOF(desc)
       if (!daily.has(date)) daily.set(date, { subscription_gross: 0, tips_gross: 0, message_gross: 0, posts_gross: 0, refund_gross: 0, total_earnings_gross: 0 })

@@ -14,8 +14,8 @@ const RED    = '#EF4444'
 const MUTED  = '#555'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
-const SHARING_PLATFORMS = ['onlyfans_main', 'fansly'] // OF 2nd excluded
-const MODELS = ['Lily', 'Emily', 'Sabrina', 'Julia', 'Yasmin', 'Mia', 'Olivia', 'Rosa', 'Luna', 'Rina', 'Yasmin Shami']
+const SHARING_PLATFORMS = ['onlyfans_1st', 'fansly_1st'] // OF 2nd/3rd excluded
+const MODELS = ['Lily', 'Emily', 'Sabrina', 'Julia', 'Yasmin', 'Mia', 'Olivia', 'Rosa', 'Luna', 'Rina', 'Yasmin Shami', 'Madison', 'Rose', 'Ami', 'Amira', 'Rosie']
 // Tag system
 const TAG_OPTIONS = [
   { value: 'fixed',   label: 'Fixed',   color: '#22C55E' },
@@ -36,8 +36,8 @@ const PLATFORM_OPTIONS = [
 ] as const
 // Maps revenue-data platform keys → display info
 const PLATFORM_KEY_DISPLAY: Record<string, { label: string; color: string }> = {
-  onlyfans_main: { label: 'OnlyFans', color: '#00AFF0' },
-  fansly:        { label: 'Fansly',   color: '#6366F1' },
+  onlyfans_1st: { label: 'OnlyFans 1st', color: '#00AFF0' },
+  fansly_1st:   { label: 'Fansly 1st',   color: '#6366F1' },
 }
 
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December']
@@ -639,7 +639,7 @@ function ModelCostBreakdown({
           modelCostAmount += share
           breakdown.push({ name: r.name, amount: share })
         } else if (
-          (ap === 'onlyfans' && platformKey === 'onlyfans_main') ||
+          (ap === 'onlyfans' && platformKey === 'onlyfans_1st') ||
           ap === platformKey
         ) {
           modelCostAmount += monthly

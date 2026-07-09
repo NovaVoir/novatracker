@@ -92,6 +92,24 @@ export default function StaffPortalPage() {
   const [submitting, setSubmitting]     = useState(false)
   const [submitResult, setSubmitResult] = useState<{ type: 'success' | 'error'; msg: string } | null>(null)
   const [copiedAddr, setCopiedAddr]     = useState(false)
+  // Inline edit state
+  const [editingLogId, setEditingLogId]   = useState<string | null>(null)
+  const [editHoursVal, setEditHoursVal]   = useState('')
+  const [editRevVal, setEditRevVal]       = useState('')
+  const [editSaving, setEditSaving]       = useState(false)
+  const [editingWallet, setEditingWallet] = useState(false)
+  const [walletInput, setWalletInput]     = useState('')
+  const [walletSaving, setWalletSaving]   = useState(false)
+  const [walletStatus, setWalletStatus]   = useState<{ type: 'success' | 'error'; msg: string } | null>(null)
+
+  // Manager-specific state
+  const [mgTeam1, setMgTeam1]           = useState('')
+  const [mgTeam2, setMgTeam2]           = useState('')
+  const [mgTeam3, setMgTeam3]           = useState('')
+  const [mgSubmitting, setMgSubmitting] = useState(false)
+  const [mgResult, setMgResult]         = useState<{ type: 'success' | 'error'; msg: string } | null>(null)
+  const [mgWeekOffset, setMgWeekOffset] = useState(0)
+
   const formRef = useRef<HTMLDivElement>(null)
 
   // Restore session from localStorage
@@ -116,6 +134,17 @@ export default function StaffPortalPage() {
     if (!json.error) {
       setDailyLogs(json.dailyLogs ?? [])
       setWeeklyPay(json.weeklyPay ?? [])
+      // Sync team from server — self-heals stale localStorage sessions
+      if (json.team) {
+        setTeam(json.team)
+        try {
+          const saved = localStorage.getItem('staff-portal-session')
+          if (saved) {
+            const session = JSON.parse(saved)
+            localStorage.setItem('staff-portal-session', JSON.stringify({ ...session, team: json.team }))
+          }
+        } catch {}
+      }
     }
   }, [])
 
@@ -159,13 +188,55 @@ export default function StaffPortalPage() {
     setDailyLogs([]); setWeeklyPay([])
   }
 
-  // ── Edit an existing entry ─────────────────────────────────────────────────
-  function editEntry(log: DailyLog) {
-    setLogDate(log.log_date)
-    setHours(log.hours > 0 ? String(log.hours) : '')
-    setRevenue(log.revenue > 0 ? String(log.revenue) : '')
-    setSubmitResult(null)
-    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  // ── Update wallet ──────────────────────────────────────────────────────────
+  async function saveWallet() {
+    setWalletSaving(true)
+    setWalletStatus(null)
+    const res = await fetch('/api/staff-portal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'update_wallet', staff_name: staffName, crypto_address: walletInput }),
+    })
+    const json = await res.json()
+    setWalletSaving(false)
+    if (!res.ok) {
+      setWalletStatus({ type: 'error', msg: json.error ?? 'Failed to save wallet' })
+    } else {
+      const newAddr = walletInput.trim()
+      setCryptoAddr(newAddr)
+      localStorage.setItem('staff-portal-session', JSON.stringify({ name: staffName, address: newAddr, team }))
+      setEditingWallet(false)
+      setWalletInput('')
+      setWalletStatus({ type: 'success', msg: '✓ Wallet address updated' })
+    }
+  }
+
+  // ── Inline edit helpers ────────────────────────────────────────────────────
+  function startInlineEdit(log: DailyLog) {
+    setEditingLogId(log.id)
+    setEditHoursVal(log.hours > 0 ? String(log.hours) : '')
+    setEditRevVal(log.revenue > 0 ? String(log.revenue) : '')
+  }
+
+  async function saveInlineEdit(log: DailyLog) {
+    setEditSaving(true)
+    const res = await fetch('/api/staff-portal', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({
+        staff_name:     staffName,
+        crypto_address: cryptoAddr,
+        hours:          parseFloat(editHoursVal) || 0,
+        revenue:        parseFloat(editRevVal)   || 0,
+        log_date:       log.log_date,
+        team,
+      }),
+    })
+    setEditSaving(false)
+    if (res.ok) {
+      setEditingLogId(null)
+      loadPortalData(staffName)
+    }
   }
 
   // ── Submit daily log ───────────────────────────────────────────────────────
@@ -207,6 +278,69 @@ export default function StaffPortalPage() {
       loadPortalData(staffName)
     }
   }
+
+  // ── Manager helpers ────────────────────────────────────────────────────────
+  function getISOWeek(date: Date): { year: number; week: number } {
+    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
+    d.setUTCDate(d.getUTCDate() + 3 - (d.getUTCDay() + 6) % 7)
+    const jan4 = new Date(Date.UTC(d.getUTCFullYear(), 0, 4))
+    const week = 1 + Math.round(((d.getTime() - jan4.getTime()) / 86400000 - 3 + (jan4.getUTCDay() + 6) % 7) / 7)
+    return { year: d.getUTCFullYear(), week }
+  }
+
+  function isoWeekMonday(year: number, week: number): Date {
+    const jan4 = new Date(Date.UTC(year, 0, 4))
+    const dow  = jan4.getUTCDay() || 7
+    return new Date(jan4.getTime() - (dow - 1) * 86400000 + (week - 1) * 7 * 86400000)
+  }
+
+  function weeksInMonth(year: number, month: number): number {
+    let count = 0
+    for (let w = 1; w <= 53; w++) {
+      const mon = isoWeekMonday(year, w)
+      if (mon.getUTCFullYear() > year) break
+      if (mon.getUTCFullYear() === year && mon.getUTCMonth() === month) count++
+    }
+    return count || 4
+  }
+
+  function getMgWeek(): { year: number; week: number; monday: Date } {
+    const base = new Date()
+    base.setDate(base.getDate() + mgWeekOffset * 7)
+    const { year, week } = getISOWeek(base)
+    const monday = isoWeekMonday(year, week)
+    return { year, week, monday }
+  }
+
+  async function submitManagerWeek() {
+    const { year, week } = getMgWeek()
+    setMgSubmitting(true)
+    setMgResult(null)
+    const res = await fetch('/api/staff-portal', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({
+        action:      'manager_weekly',
+        staff_name:  staffName,
+        year,
+        week_number: week,
+        team1_sales: parseFloat(mgTeam1) || 0,
+        team2_sales: parseFloat(mgTeam2) || 0,
+        team3_sales: parseFloat(mgTeam3) || 0,
+      }),
+    })
+    const json = await res.json()
+    setMgSubmitting(false)
+    if (!res.ok) {
+      setMgResult({ type: 'error', msg: json.error ?? 'Submission failed' })
+    } else {
+      setMgResult({ type: 'success', msg: `Saved! Your pay this week: ${fmt(json.weekPay)} (${json.weeksInMonth} weeks in month)` })
+      setMgTeam1(''); setMgTeam2(''); setMgTeam3('')
+      loadPortalData(staffName)
+    }
+  }
+
+  const MONTH_NAMES_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
 
   // ── Pay preview ────────────────────────────────────────────────────────────
   const grossVal  = parseFloat(revenue) || 0
@@ -357,36 +491,111 @@ export default function StaffPortalPage() {
             </button>
           </div>
 
-          {/* Wallet address chip */}
-          {cryptoAddr && (
-            <div style={{
-              background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10,
-              padding: '12px 16px', marginBottom: 20,
-              display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
-            }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ color: MUTED, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, margin: '0 0 4px' }}>Your Wallet</p>
-                <p style={{ color: '#aaa', fontSize: 12, fontFamily: 'monospace', margin: 0, wordBreak: 'break-all', lineHeight: 1.5 }}>{cryptoAddr}</p>
-              </div>
-              <button
-                onClick={() => {
-                  navigator.clipboard.writeText(cryptoAddr).then(() => {
-                    setCopiedAddr(true)
-                    setTimeout(() => setCopiedAddr(false), 2000)
-                  })
-                }}
-                style={{
-                  flexShrink: 0, padding: '6px 12px', borderRadius: 7, cursor: 'pointer',
-                  background: copiedAddr ? `${GREEN}20` : '#1a1a1a',
-                  border: `1px solid ${copiedAddr ? GREEN : BORDER}`,
-                  color: copiedAddr ? GREEN : '#888',
-                  fontSize: 12, fontWeight: 700, transition: 'all 0.15s',
-                }}
-              >
-                {copiedAddr ? '✓ Copied' : 'Copy'}
-              </button>
+          {/* Wallet address chip + edit */}
+          <div style={{
+            background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10,
+            padding: '14px 16px', marginBottom: 20,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: cryptoAddr || editingWallet ? 10 : 0 }}>
+              <p style={{ color: MUTED, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, margin: 0 }}>Your Wallet</p>
+              {!editingWallet && (
+                <button
+                  onClick={() => { setEditingWallet(true); setWalletInput(cryptoAddr); setWalletStatus(null) }}
+                  style={{
+                    background: 'transparent', border: `1px solid ${BORDER}`,
+                    borderRadius: 6, color: MUTED, fontSize: 11, fontWeight: 600,
+                    padding: '3px 10px', cursor: 'pointer',
+                  }}
+                >
+                  {cryptoAddr ? 'Update' : '+ Add Wallet'}
+                </button>
+              )}
             </div>
-          )}
+
+            {walletStatus && !editingWallet && (
+              <div style={{
+                background: walletStatus.type === 'success' ? `${GREEN}18` : `${RED}18`,
+                border: `1px solid ${walletStatus.type === 'success' ? GREEN : RED}44`,
+                borderRadius: 7, padding: '8px 12px', marginBottom: 8,
+                color: walletStatus.type === 'success' ? GREEN : RED, fontSize: 12, fontWeight: 600,
+              }}>
+                {walletStatus.msg}
+              </div>
+            )}
+
+            {editingWallet ? (
+              <div>
+                <input
+                  value={walletInput}
+                  onChange={e => setWalletInput(e.target.value)}
+                  placeholder="0x… or wallet address"
+                  autoFocus
+                  style={{
+                    width: '100%', background: '#0d0d0d', border: `1px solid ${BORDER}`,
+                    borderRadius: 8, color: '#fff', fontSize: 13, padding: '10px 12px',
+                    outline: 'none', boxSizing: 'border-box', fontFamily: 'monospace',
+                    marginBottom: 10,
+                  }}
+                />
+                {walletStatus && (
+                  <div style={{
+                    background: walletStatus.type === 'success' ? `${GREEN}18` : `${RED}18`,
+                    border: `1px solid ${walletStatus.type === 'success' ? GREEN : RED}44`,
+                    borderRadius: 7, padding: '8px 12px', marginBottom: 10,
+                    color: walletStatus.type === 'success' ? GREEN : RED, fontSize: 12, fontWeight: 600,
+                  }}>
+                    {walletStatus.msg}
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    onClick={saveWallet}
+                    disabled={walletSaving}
+                    style={{
+                      background: ORANGE, color: '#fff', border: 'none',
+                      borderRadius: 8, padding: '9px 20px', fontSize: 13, fontWeight: 700,
+                      cursor: walletSaving ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    {walletSaving ? 'Saving…' : 'Save Wallet'}
+                  </button>
+                  <button
+                    onClick={() => { setEditingWallet(false); setWalletStatus(null) }}
+                    style={{
+                      background: 'transparent', border: `1px solid ${BORDER}`,
+                      borderRadius: 8, color: MUTED, fontSize: 13, fontWeight: 600,
+                      padding: '9px 16px', cursor: 'pointer',
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : cryptoAddr ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <p style={{ color: '#aaa', fontSize: 12, fontFamily: 'monospace', margin: 0, wordBreak: 'break-all', lineHeight: 1.5, flex: 1 }}>{cryptoAddr}</p>
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(cryptoAddr).then(() => {
+                      setCopiedAddr(true)
+                      setTimeout(() => setCopiedAddr(false), 2000)
+                    })
+                  }}
+                  style={{
+                    flexShrink: 0, padding: '6px 12px', borderRadius: 7, cursor: 'pointer',
+                    background: copiedAddr ? `${GREEN}20` : '#1a1a1a',
+                    border: `1px solid ${copiedAddr ? GREEN : BORDER}`,
+                    color: copiedAddr ? GREEN : '#888',
+                    fontSize: 12, fontWeight: 700, transition: 'all 0.15s',
+                  }}
+                >
+                  {copiedAddr ? '✓ Copied' : 'Copy'}
+                </button>
+              </div>
+            ) : (
+              <p style={{ color: MUTED, fontSize: 13, margin: 0 }}>No wallet set — click &quot;+ Add Wallet&quot; to add yours.</p>
+            )}
+          </div>
 
           {/* ── Pay Summary ── */}
           {weeklyPay.length > 0 && (() => {
@@ -478,8 +687,110 @@ export default function StaffPortalPage() {
             )
           })()}
 
-          {/* ── Daily Log Form ── */}
-          <div ref={formRef} style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden', marginBottom: 20 }}>
+          {/* ── Manager Weekly Form ── */}
+          {team === 'Manager' && (() => {
+            const { year, week, monday } = getMgWeek()
+            const sunday      = new Date(monday.getTime() + 6 * 86400000)
+            const fmtDay      = (d: Date) => `${d.getUTCDate()} ${MONTH_NAMES_SHORT[d.getUTCMonth()]}`
+            const wks         = weeksInMonth(year, monday.getUTCMonth())
+            const fixedPay    = Math.round((600 / wks) * 100) / 100
+            const existing    = weeklyPay.find(w => w.year === year && w.week_number === week)
+
+            const t1 = parseFloat(mgTeam1) || 0
+            const t2 = parseFloat(mgTeam2) || 0
+            const t3 = parseFloat(mgTeam3) || 0
+            const commission  = Math.round(((t1 + t2 + t3) * 0.8 * 0.02) * 100) / 100
+            const totalWeekPay = Math.round((fixedPay + commission) * 100) / 100
+            const hasAnyInput = t1 > 0 || t2 > 0 || t3 > 0
+
+            const numInputStyle = { width: '100%', background: '#0d0d0d', border: `1px solid ${BORDER}`, borderRadius: 8, color: '#fff', fontSize: 15, padding: '10px 12px 10px 28px', outline: 'none', boxSizing: 'border-box' as const }
+
+            return (
+              <div style={{ marginBottom: 20 }}>
+                {/* Summary cards */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
+                  <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 12, padding: '16px 20px' }}>
+                    <p style={{ color: MUTED, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, margin: '0 0 6px' }}>Fixed Monthly Salary</p>
+                    <p style={{ color: ORANGE, fontSize: 28, fontWeight: 900, fontFamily: 'monospace', margin: 0 }}>$600.00</p>
+                    <p style={{ color: MUTED, fontSize: 11, margin: '4px 0 0' }}>{MONTH_NAMES_SHORT[monday.getUTCMonth()]} has {wks} weeks → <strong style={{ color: '#ccc' }}>{fmt(fixedPay)}/week</strong></p>
+                  </div>
+                  <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 12, padding: '16px 20px' }}>
+                    <p style={{ color: MUTED, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, margin: '0 0 6px' }}>This Week&apos;s Pay</p>
+                    <p style={{ color: GREEN, fontSize: 28, fontWeight: 900, fontFamily: 'monospace', margin: 0 }}>{fmt(hasAnyInput ? totalWeekPay : fixedPay)}</p>
+                    <p style={{ color: MUTED, fontSize: 11, margin: '4px 0 0' }}>Week {week} · {fmtDay(monday)} – {fmtDay(sunday)}</p>
+                  </div>
+                </div>
+
+                {/* Week selector + 3-team inputs */}
+                <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden', marginBottom: 12 }}>
+                  <div style={{ padding: '16px 20px', borderBottom: `1px solid ${BORDER}`, background: '#0d0d0d', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <h2 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>Submit Team Sales</h2>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <button onClick={() => setMgWeekOffset(o => o - 1)} style={{ background: '#1a1a1a', border: `1px solid ${BORDER}`, borderRadius: 6, color: '#aaa', width: 28, height: 28, cursor: 'pointer', fontSize: 14 }}>‹</button>
+                      <span style={{ color: '#ccc', fontSize: 13, fontWeight: 600, minWidth: 120, textAlign: 'center' }}>Week {week} · {fmtDay(monday)} – {fmtDay(sunday)}</span>
+                      <button onClick={() => setMgWeekOffset(o => Math.min(o + 1, 0))} disabled={mgWeekOffset === 0} style={{ background: '#1a1a1a', border: `1px solid ${BORDER}`, borderRadius: 6, color: mgWeekOffset === 0 ? '#333' : '#aaa', width: 28, height: 28, cursor: mgWeekOffset === 0 ? 'default' : 'pointer', fontSize: 14 }}>›</button>
+                    </div>
+                  </div>
+                  <div style={{ padding: '20px' }}>
+                    {existing && (
+                      <p style={{ color: '#F59E0B', fontSize: 12, margin: '0 0 14px' }}>⚠️ Already submitted for this week — submitting again will update it.</p>
+                    )}
+
+                    {/* 3 team inputs */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 20 }}>
+                      {([
+                        { label: 'Team 1 Gross Sales', val: mgTeam1, set: setMgTeam1 },
+                        { label: 'Team 2 Gross Sales', val: mgTeam2, set: setMgTeam2 },
+                        { label: 'Team 3 Gross Sales', val: mgTeam3, set: setMgTeam3 },
+                      ] as { label: string; val: string; set: (v: string) => void }[]).map(({ label, val, set }) => (
+                        <div key={label}>
+                          <label style={{ display: 'block', color: MUTED, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 6 }}>{label} (USD)</label>
+                          <div style={{ position: 'relative' }}>
+                            <span style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: MUTED, fontSize: 14, pointerEvents: 'none' }}>$</span>
+                            <input type="number" value={val} onChange={e => set(e.target.value)} placeholder="0.00" min="0" step="0.01" style={numInputStyle} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Pay breakdown preview */}
+                    {hasAnyInput && (
+                      <div style={{ background: `${ORANGE}08`, border: `1px solid ${ORANGE}30`, borderRadius: 10, padding: '14px 16px', marginBottom: 16 }}>
+                        <p style={{ color: MUTED, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, margin: '0 0 10px' }}>Pay Breakdown</p>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          {t1 > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}><span style={{ color: MUTED }}>Team 1 · {fmtG(t1)} × 80% × 2%</span><span style={{ color: '#ccc', fontFamily: 'monospace' }}>{fmt(t1 * 0.8 * 0.02)}</span></div>}
+                          {t2 > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}><span style={{ color: MUTED }}>Team 2 · {fmtG(t2)} × 80% × 2%</span><span style={{ color: '#ccc', fontFamily: 'monospace' }}>{fmt(t2 * 0.8 * 0.02)}</span></div>}
+                          {t3 > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}><span style={{ color: MUTED }}>Team 3 · {fmtG(t3)} × 80% × 2%</span><span style={{ color: '#ccc', fontFamily: 'monospace' }}>{fmt(t3 * 0.8 * 0.02)}</span></div>}
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}><span style={{ color: MUTED }}>Fixed weekly ({MONTH_NAMES_SHORT[monday.getUTCMonth()]} ÷ {wks} wks)</span><span style={{ color: '#ccc', fontFamily: 'monospace' }}>{fmt(fixedPay)}</span></div>
+                          <div style={{ height: 1, background: BORDER, margin: '4px 0' }} />
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                            <span style={{ color: '#fff', fontSize: 14, fontWeight: 800 }}>Total This Week</span>
+                            <span style={{ color: GREEN, fontSize: 22, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -0.5 }}>{fmt(totalWeekPay)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {mgResult && (
+                      <div style={{ background: mgResult.type === 'success' ? `${GREEN}18` : `${RED}18`, border: `1px solid ${mgResult.type === 'success' ? GREEN : RED}44`, borderRadius: 8, padding: '10px 14px', marginBottom: 14, color: mgResult.type === 'success' ? GREEN : RED, fontSize: 13, fontWeight: 600 }}>
+                        {mgResult.msg}
+                      </div>
+                    )}
+                    <button
+                      onClick={submitManagerWeek}
+                      disabled={mgSubmitting}
+                      style={{ background: mgSubmitting ? '#1e1e1e' : ORANGE, color: mgSubmitting ? MUTED : '#fff', border: 'none', borderRadius: 10, padding: '12px 28px', fontSize: 14, fontWeight: 800, cursor: mgSubmitting ? 'not-allowed' : 'pointer', width: '100%' }}
+                    >
+                      {mgSubmitting ? 'Saving…' : 'Submit Week'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )
+          })()}
+
+          {/* ── Daily Log Form — hidden for managers ── */}
+          {team !== 'Manager' && <div ref={formRef} style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden', marginBottom: 20 }}>
 
             <div style={{ padding: '16px 20px', borderBottom: `1px solid ${BORDER}`, background: '#0d0d0d' }}>
               <h2 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>Log a Shift</h2>
@@ -624,57 +935,122 @@ export default function StaffPortalPage() {
                 {submitting ? 'Saving…' : todayLog ? 'Update This Shift' : 'Submit Shift'}
               </button>
             </div>
-          </div>
+          </div>}
 
           {/* ── Recent Entries ── */}
-          {dailyLogs.length > 0 && (
+          {dailyLogs.length > 0 && team !== 'Manager' && (
             <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
               <div style={{ padding: '14px 20px', borderBottom: `1px solid ${BORDER}`, background: '#0d0d0d' }}>
                 <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Recent Entries</h3>
               </div>
               <div>
                 {dailyLogs.slice(0, 14).map((log, i) => {
-                  const isEditing = logDate === log.log_date
+                  const isInlineEditing = editingLogId === log.id
+                  const inlineInputStyle: React.CSSProperties = {
+                    background: '#0d0d0d', border: `1px solid ${ORANGE}60`, borderRadius: 7,
+                    color: '#fff', fontSize: 14, padding: '8px 10px', width: '100%', outline: 'none',
+                    boxSizing: 'border-box',
+                  }
                   return (
                     <div key={log.id} style={{
-                      padding: '14px 20px',
                       borderBottom: i < Math.min(dailyLogs.length, 14) - 1 ? `1px solid ${BORDER}` : 'none',
-                      display: 'flex', alignItems: 'center', gap: 14,
-                      background: isEditing ? `${ORANGE}08` : 'transparent',
+                      background: isInlineEditing ? `${ORANGE}08` : 'transparent',
                       transition: 'background 0.15s',
                     }}>
-                      <div style={{ minWidth: 90 }}>
-                        <p style={{ color: '#fff', fontSize: 13, fontWeight: 700, margin: 0 }}>{formatDate(log.log_date)}</p>
-                        {isEditing && <p style={{ color: ORANGE, fontSize: 10, fontWeight: 700, margin: '2px 0 0', textTransform: 'uppercase', letterSpacing: 0.5 }}>Editing</p>}
-                      </div>
-                      <div style={{ flex: 1, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                        {log.hours > 0    && <Stat label="Hours"      value={`${log.hours}h`}              color="#aaa"   />}
-                        {log.revenue > 0  && <Stat label="Revenue"    value={fmtG(log.revenue)}             color="#fff"   />}
-                        {log.total_commission > 0 && <Stat label="Commission" value={fmt(log.total_commission)} color={ORANGE} />}
-                        {log.shift_bonus > 0 && <Stat label="Bonus"   value={`+$${log.shift_bonus}`}        color={GREEN}  />}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
-                        <div style={{ textAlign: 'right' }}>
-                          <p style={{ color: GREEN, fontSize: 18, fontWeight: 900, fontFamily: 'monospace', margin: 0, letterSpacing: -0.5 }}>{fmt(log.pay)}</p>
-                          {(log.bonus_750 || log.bonus_1000) && (
-                            <p style={{ color: log.bonus_1000 ? GREEN : '#F59E0B', fontSize: 10, fontWeight: 700, margin: '2px 0 0' }}>
-                              {log.bonus_1000 ? '🎉 $1k+' : '⭐ $750+'}
-                            </p>
-                          )}
+                      {/* Summary row */}
+                      <div style={{ padding: '14px 20px', display: 'flex', alignItems: 'center', gap: 14 }}>
+                        <div style={{ minWidth: 90 }}>
+                          <p style={{ color: '#fff', fontSize: 13, fontWeight: 700, margin: 0 }}>{formatDate(log.log_date)}</p>
                         </div>
-                        <button
-                          onClick={() => editEntry(log)}
-                          style={{
-                            padding: '6px 12px', borderRadius: 7, border: `1px solid ${isEditing ? ORANGE : BORDER}`,
-                            background: isEditing ? `${ORANGE}18` : '#1a1a1a',
-                            color: isEditing ? ORANGE : '#888',
-                            fontSize: 12, fontWeight: 700, cursor: 'pointer', flexShrink: 0,
-                            transition: 'all 0.15s',
-                          }}
-                        >
-                          {isEditing ? 'Editing' : 'Edit'}
-                        </button>
+                        <div style={{ flex: 1, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+                          {log.hours > 0    && <Stat label="Hours"      value={`${log.hours}h`}              color="#aaa"   />}
+                          {log.revenue > 0  && <Stat label="Revenue"    value={fmtG(log.revenue)}             color="#fff"   />}
+                          {log.total_commission > 0 && <Stat label="Commission" value={fmt(log.total_commission)} color={ORANGE} />}
+                          {log.shift_bonus > 0 && <Stat label="Bonus"   value={`+$${log.shift_bonus}`}        color={GREEN}  />}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
+                          <div style={{ textAlign: 'right' }}>
+                            <p style={{ color: GREEN, fontSize: 18, fontWeight: 900, fontFamily: 'monospace', margin: 0, letterSpacing: -0.5 }}>{fmt(log.pay)}</p>
+                            {(log.bonus_750 || log.bonus_1000) && (
+                              <p style={{ color: log.bonus_1000 ? GREEN : '#F59E0B', fontSize: 10, fontWeight: 700, margin: '2px 0 0' }}>
+                                {log.bonus_1000 ? '🎉 $1k+' : '⭐ $750+'}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            onClick={() => isInlineEditing ? setEditingLogId(null) : startInlineEdit(log)}
+                            style={{
+                              padding: '6px 12px', borderRadius: 7,
+                              border: `1px solid ${isInlineEditing ? ORANGE : BORDER}`,
+                              background: isInlineEditing ? `${ORANGE}18` : '#1a1a1a',
+                              color: isInlineEditing ? ORANGE : '#888',
+                              fontSize: 12, fontWeight: 700, cursor: 'pointer', flexShrink: 0,
+                              transition: 'all 0.15s',
+                            }}
+                          >
+                            {isInlineEditing ? '✕ Cancel' : '✎ Edit'}
+                          </button>
+                        </div>
                       </div>
+
+                      {/* Inline edit panel */}
+                      {isInlineEditing && (
+                        <div style={{
+                          padding: '0 20px 16px',
+                          borderTop: `1px solid ${ORANGE}30`,
+                          background: `${ORANGE}06`,
+                        }}>
+                          <p style={{ color: ORANGE, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, margin: '12px 0 10px' }}>
+                            Edit entry for {formatDate(log.log_date)}
+                          </p>
+                          <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                            {team !== 'Marketing' && (
+                              <div style={{ flex: '1 1 120px', minWidth: 100 }}>
+                                <label style={{ display: 'block', color: MUTED, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 5 }}>Revenue (USD)</label>
+                                <div style={{ position: 'relative' }}>
+                                  <span style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: MUTED, fontSize: 13, pointerEvents: 'none' }}>$</span>
+                                  <input
+                                    type="number"
+                                    value={editRevVal}
+                                    onChange={e => setEditRevVal(e.target.value)}
+                                    placeholder="0.00"
+                                    min="0" step="0.01"
+                                    style={{ ...inlineInputStyle, paddingLeft: 24 }}
+                                    autoFocus
+                                  />
+                                </div>
+                              </div>
+                            )}
+                            {team !== 'Serbians' && (
+                              <div style={{ flex: '1 1 100px', minWidth: 80 }}>
+                                <label style={{ display: 'block', color: MUTED, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 5 }}>Hours</label>
+                                <input
+                                  type="number"
+                                  value={editHoursVal}
+                                  onChange={e => setEditHoursVal(e.target.value)}
+                                  placeholder="0"
+                                  min="0" step="0.5"
+                                  style={inlineInputStyle}
+                                  autoFocus={team === 'Serbians'}
+                                />
+                              </div>
+                            )}
+                            <button
+                              onClick={() => saveInlineEdit(log)}
+                              disabled={editSaving}
+                              style={{
+                                padding: '8px 18px', borderRadius: 7, border: 'none',
+                                background: editSaving ? '#333' : ORANGE,
+                                color: editSaving ? MUTED : '#fff',
+                                fontSize: 13, fontWeight: 800, cursor: editSaving ? 'not-allowed' : 'pointer',
+                                flexShrink: 0, height: 38, alignSelf: 'flex-end',
+                              }}
+                            >
+                              {editSaving ? 'Saving…' : 'Save'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )
                 })}

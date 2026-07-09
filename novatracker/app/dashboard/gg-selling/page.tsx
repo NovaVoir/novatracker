@@ -11,12 +11,12 @@ const BG_PAGE = '#0d0d0d'
 const BG_CARD = '#111111'
 const BORDER  = '#1a1a1a'
 
-const GG_MODELS = ['Yasmin', 'Sabrina', 'Olivia'] as const
-type GGModel = typeof GG_MODELS[number]
+type GGModel = string
 
 const DEAL_AMOUNTS = [100, 150, 200, 250] as const
 
-const MODEL_COLORS: Record<GGModel, string> = {
+// Fallback colors if not loaded from DB yet
+const DEFAULT_MODEL_COLORS: Record<string, string> = {
   Yasmin:  '#EC4899',
   Sabrina: '#A855F7',
   Olivia:  '#3B82F6',
@@ -30,6 +30,7 @@ interface Deal {
   package_price: number
   deal_amount: number
   subs_delivered: number
+  sale_date: string | null
   start_date: string | null
   end_date: string | null
   notes: string
@@ -38,11 +39,12 @@ interface Deal {
 }
 
 const EMPTY_FORM = {
-  model: 'Yasmin' as GGModel,
+  model: '' as GGModel,
   client_name: '',
   package_price: '',
   deal_amount: 100 as typeof DEAL_AMOUNTS[number],
   subs_delivered: '0',
+  sale_date: new Date().toISOString().slice(0, 10),
   start_date: '',
   end_date: '',
   notes: '',
@@ -111,18 +113,38 @@ function calcExpectedCompletion(deal: Deal): {
 // ── Page ─────────────────────────────────────────────────────────────────────
 export default function GGSellingPage() {
   const refreshKey = useRefreshKey()
-  const [deals, setDeals]       = useState<Deal[]>([])
-  const [loading, setLoading]   = useState(true)
-  const [showForm, setShowForm] = useState(false)
-  const [form, setForm]         = useState(EMPTY_FORM)
-  const [saving, setSaving]     = useState(false)
-  const [formError, setFormError] = useState<string | null>(null)
-  const [apiError, setApiError]   = useState<string | null>(null)
-  const [filterModel, setFilterModel]   = useState<GGModel | 'all'>('all')
-  const [revenueView, setRevenueView]   = useState<'gross' | 'net'>('gross')
+  const [deals, setDeals]           = useState<Deal[]>([])
+  const [loading, setLoading]       = useState(true)
+  const [showForm, setShowForm]     = useState(false)
+  const [form, setForm]             = useState(EMPTY_FORM)
+  const [saving, setSaving]         = useState(false)
+  const [formError, setFormError]   = useState<string | null>(null)
+  const [apiError, setApiError]     = useState<string | null>(null)
+  const [filterModel, setFilterModel] = useState<GGModel | 'all'>('all')
+  const [revenueView, setRevenueView] = useState<'gross' | 'net'>('gross')
+  const [ggModels, setGgModels]     = useState<string[]>([])
+  const [modelColors, setModelColors] = useState<Record<string, string>>(DEFAULT_MODEL_COLORS)
   const deliverTimers = useRef<Record<number, ReturnType<typeof setTimeout>>>({})
 
-  // ── Fetch ──
+  // ── Fetch creators ──
+  useEffect(() => {
+    fetch('/api/creators')
+      .then(r => r.json())
+      .then(j => {
+        const creators = j.creators ?? []
+        const names = creators.filter((c: { status: string }) => c.status === 'active').map((c: { name: string }) => c.name)
+        setGgModels(names)
+        const colors: Record<string, string> = { ...DEFAULT_MODEL_COLORS }
+        creators.forEach((c: { name: string; color: string }) => { colors[c.name] = c.color })
+        setModelColors(colors)
+        if (names.length && !EMPTY_FORM.model) {
+          setForm(f => f.model ? f : { ...f, model: names[0] })
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  // ── Fetch deals ──
   useEffect(() => {
     setLoading(true)
     fetch('/api/gg-selling')
@@ -139,7 +161,7 @@ export default function GGSellingPage() {
   const activeDeals    = deals.filter(d => d.status === 'active').length
 
   // ── Per-model stats ──
-  const modelStats = GG_MODELS.map(m => {
+  const modelStats = ggModels.map(m => {
     const mDeals = deals.filter(d => d.model === m)
     return {
       model: m,
@@ -166,6 +188,7 @@ export default function GGSellingPage() {
           package_price: parseFloat(form.package_price) || 0,
           deal_amount: form.deal_amount,
           subs_delivered: parseInt(form.subs_delivered) || 0,
+          sale_date: form.sale_date || null,
           start_date: form.start_date || null,
           end_date: form.end_date || null,
           notes: form.notes,
@@ -300,12 +323,12 @@ export default function GGSellingPage() {
               <div>
                 <label style={lbl}>Model <span style={{ color: GOLD }}>*</span></label>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  {GG_MODELS.map(m => (
+                  {ggModels.map(m => (
                     <button key={m} type="button" onClick={() => setForm(f => ({ ...f, model: m }))} style={{
                       flex: 1, padding: '8px 0', borderRadius: 7, cursor: 'pointer',
-                      border: `1px solid ${form.model === m ? MODEL_COLORS[m] : '#2a2a2a'}`,
-                      background: form.model === m ? `${MODEL_COLORS[m]}18` : 'transparent',
-                      color: form.model === m ? MODEL_COLORS[m] : '#555',
+                      border: `1px solid ${form.model === m ? (modelColors[m] ?? '#888') : '#2a2a2a'}`,
+                      background: form.model === m ? `${modelColors[m] ?? '#888'}18` : 'transparent',
+                      color: form.model === m ? (modelColors[m] ?? '#888') : '#555',
                       fontSize: 12, fontWeight: 600,
                     }}>{m}</button>
                   ))}
@@ -354,9 +377,16 @@ export default function GGSellingPage() {
                   placeholder="0" style={inp} />
               </div>
 
+              {/* Sale date */}
+              <div>
+                <label style={lbl}>Sale Date <span style={{ color: GOLD }}>*</span></label>
+                <input type="date" value={form.sale_date} onChange={e => setForm(f => ({ ...f, sale_date: e.target.value }))}
+                  style={{ ...inp, colorScheme: 'dark' }} />
+              </div>
+
               {/* Start date */}
               <div>
-                <label style={lbl}>Start Date</label>
+                <label style={lbl}>Delivery Start Date</label>
                 <input type="date" value={form.start_date} onChange={e => setForm(f => ({ ...f, start_date: e.target.value }))}
                   style={{ ...inp, colorScheme: 'dark' }} />
               </div>
@@ -446,7 +476,7 @@ export default function GGSellingPage() {
       {/* ── Per-model breakdown ── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14, marginBottom: 24 }}>
         {modelStats.map(({ model, revenue, sold, delivered, active, count }) => {
-          const color = MODEL_COLORS[model]
+          const color = modelColors[model] ?? '#888'
           const pct   = sold > 0 ? Math.min(100, Math.round((delivered / sold) * 100)) : 0
           return (
             <div key={model} style={{
@@ -506,12 +536,12 @@ export default function GGSellingPage() {
         }}>
           <span style={{ color: '#fff', fontSize: 15, fontWeight: 700 }}>All Deals</span>
           <div style={{ display: 'flex', gap: 6 }}>
-            {(['all', ...GG_MODELS] as const).map(m => (
+            {(['all', ...ggModels]).map(m => (
               <button key={m} onClick={() => setFilterModel(m)} style={{
                 padding: '5px 12px', borderRadius: 7, cursor: 'pointer',
-                border: `1px solid ${filterModel === m ? (m === 'all' ? GOLD : MODEL_COLORS[m as GGModel]) : '#2a2a2a'}`,
-                background: filterModel === m ? (m === 'all' ? 'rgba(234,179,8,0.12)' : `${MODEL_COLORS[m as GGModel]}18`) : 'transparent',
-                color: filterModel === m ? (m === 'all' ? GOLD : MODEL_COLORS[m as GGModel]) : '#555',
+                border: `1px solid ${filterModel === m ? (m === 'all' ? GOLD : (modelColors[m] ?? '#888')) : '#2a2a2a'}`,
+                background: filterModel === m ? (m === 'all' ? 'rgba(234,179,8,0.12)' : `${modelColors[m] ?? '#888'}18`) : 'transparent',
+                color: filterModel === m ? (m === 'all' ? GOLD : (modelColors[m] ?? '#888')) : '#555',
                 fontSize: 12, fontWeight: 600,
               }}>{m === 'all' ? 'All' : m}</button>
             ))}
@@ -528,7 +558,7 @@ export default function GGSellingPage() {
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: '#0d0d0d' }}>
-                {['Model', 'Client', 'Price', 'Deal Size', 'Delivered', 'Progress', 'Start', 'End', 'Est. Completion', 'Status', ''].map(h => (
+                {['Model', 'Client', 'Price', 'Deal Size', 'Delivered', 'Progress', 'Sale Date', 'Delivery Start', 'End', 'Est. Completion', 'Status', ''].map(h => (
                   <th key={h} style={{
                     padding: '9px 14px', fontSize: 10, fontWeight: 700, color: '#555',
                     textTransform: 'uppercase', letterSpacing: 0.7, textAlign: 'left',
@@ -539,7 +569,7 @@ export default function GGSellingPage() {
             </thead>
             <tbody>
               {visibleDeals.map((deal, i) => {
-                const color    = MODEL_COLORS[deal.model]
+                const color    = modelColors[deal.model] ?? '#888'
                 const pct      = deal.deal_amount > 0 ? Math.min(100, Math.round((deal.subs_delivered / deal.deal_amount) * 100)) : 0
                 const isLast   = i === visibleDeals.length - 1
                 const complete = deal.status === 'completed' || deal.subs_delivered >= deal.deal_amount
@@ -605,7 +635,31 @@ export default function GGSellingPage() {
                         <span style={{ color: complete ? GREEN : '#555', fontSize: 10, fontWeight: 700, flexShrink: 0 }}>{pct}%</span>
                       </div>
                     </td>
-                    {/* Start */}
+                    {/* Sale date — inline editable */}
+                    <td style={{ padding: '6px 14px', whiteSpace: 'nowrap' }}>
+                      <input
+                        type="date"
+                        value={deal.sale_date ?? ''}
+                        onChange={async e => {
+                          const val = e.target.value || null
+                          setDeals(prev => prev.map(d => d.id === deal.id ? { ...d, sale_date: val } : d))
+                          const res = await fetch('/api/gg-selling', {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ id: deal.id, sale_date: val }),
+                          })
+                          const json = await res.json()
+                          if (json.error) setApiError(`Sale date save failed: ${json.error}`)
+                        }}
+                        style={{
+                          background: '#0d0d0d', border: '1px solid #2a2a2a',
+                          borderRadius: 6, padding: '5px 8px', color: '#EAB308',
+                          fontSize: 11, fontWeight: 600, outline: 'none',
+                          colorScheme: 'dark', cursor: 'pointer',
+                        }}
+                      />
+                    </td>
+                    {/* Delivery start */}
                     <td style={{ padding: '10px 14px', color: '#666', fontSize: 11, whiteSpace: 'nowrap' }}>{fmtDate(deal.start_date)}</td>
                     {/* End */}
                     <td style={{ padding: '10px 14px', color: '#666', fontSize: 11, whiteSpace: 'nowrap' }}>{fmtDate(deal.end_date)}</td>

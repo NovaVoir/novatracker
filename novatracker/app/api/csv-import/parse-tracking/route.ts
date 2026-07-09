@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx'
 
 export const runtime = 'nodejs'
 
-const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin']
+const MODELS = ['Sabrina', 'Emily', 'Julia', 'Lily', 'Luna', 'Mia', 'Olivia', 'Rosa', 'Yasmin', 'Rina', 'Yasmin Shami', 'Madison', 'Rose', 'Ami', 'Amira', 'Rosie']
 
 function detectModel(link: string): string | null {
   const u = link.toLowerCase()

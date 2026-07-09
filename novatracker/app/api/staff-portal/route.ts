@@ -19,6 +19,23 @@ function isoWeekDateRange(year: number, week: number): { start: string; end: str
   return { start: fmt(mon), end: fmt(sun) }
 }
 
+function isoWeekMonday(year: number, week: number): Date {
+  const jan4 = new Date(Date.UTC(year, 0, 4))
+  const dow  = jan4.getUTCDay() || 7
+  return new Date(jan4.getTime() - (dow - 1) * 86400000 + (week - 1) * 7 * 86400000)
+}
+
+// Count how many ISO week Mondays fall within a given calendar month
+function weeksInMonth(year: number, month: number): number {
+  let count = 0
+  for (let w = 1; w <= 53; w++) {
+    const mon = isoWeekMonday(year, w)
+    if (mon.getUTCFullYear() > year) break
+    if (mon.getUTCFullYear() === year && mon.getUTCMonth() === month) count++
+  }
+  return count || 4
+}
+
 // ── GET /api/staff-portal ──────────────────────────────────────────────────────
 // ?list=1          → list all known staff names
 // ?name=X          → that staff member's recent logs + weekly summaries
@@ -60,9 +77,17 @@ export async function GET(request: NextRequest) {
 
   if (wpErr) return Response.json({ error: wpErr.message }, { status: 500 })
 
+  // Always return fresh team from staff_accounts so stale localStorage sessions self-heal
+  const { data: account } = await sb
+    .from('staff_accounts')
+    .select('team')
+    .eq('staff_name', name)
+    .single()
+
   return Response.json({
     dailyLogs:  dailyLogs  ?? [],
     weeklyPay:  weeklyPay  ?? [],
+    team:       account?.team ?? null,
   })
 }
 
@@ -72,6 +97,77 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const sb = getSupabase()
   const body = await request.json()
+
+  // ── Wallet update (staff only) ────────────────────────────────────────────────
+  if (body.action === 'update_wallet') {
+    const { staff_name, crypto_address } = body
+    if (!staff_name) return Response.json({ error: 'staff_name required' }, { status: 400 })
+
+    const { error } = await sb
+      .from('staff_accounts')
+      .update({ crypto_address: (crypto_address as string)?.trim() || null })
+      .eq('staff_name', staff_name)
+
+    if (error) return Response.json({ error: error.message }, { status: 500 })
+    return Response.json({ ok: true })
+  }
+
+  // ── Manager weekly submission ─────────────────────────────────────────────────
+  if (body.action === 'manager_weekly') {
+    const { staff_name, year, week_number, team1_sales, team2_sales, team3_sales } = body
+    if (!staff_name || !year || !week_number) {
+      return Response.json({ error: 'staff_name, year and week_number required' }, { status: 400 })
+    }
+    const mon      = isoWeekMonday(Number(year), Number(week_number))
+    const month    = mon.getUTCMonth()
+    const weeks    = weeksInMonth(Number(year), month)
+    const fixedPay = Math.round((600 / weeks) * 100) / 100
+
+    const t1         = Number(team1_sales) || 0
+    const t2         = Number(team2_sales) || 0
+    const t3         = Number(team3_sales) || 0
+    const commission = Math.round((t1 + t2 + t3) * 0.8 * 0.02 * 100) / 100
+    const weekPay    = Math.round((fixedPay + commission) * 100) / 100
+
+    const monthKey  = `${mon.getUTCFullYear()}-${String(mon.getUTCMonth() + 1).padStart(2, '0')}`
+    const weekLabel = `${staff_name} | ${year} week ${week_number}`
+
+    const { data: existing } = await sb
+      .from('staff_weekly_pay')
+      .select('id, paid')
+      .eq('staff_name', staff_name)
+      .eq('year', Number(year))
+      .eq('week_number', Number(week_number))
+      .single()
+
+    const payload = {
+      total_pay:        weekPay,
+      team_total_sales: t1 + t2 + t3,
+      team1_sales:      t1,
+      team2_sales:      t2,
+      team3_sales:      t3,
+    }
+
+    if (existing) {
+      const { error: updErr } = await sb.from('staff_weekly_pay').update(payload).eq('id', existing.id)
+      if (updErr) return Response.json({ error: updErr.message }, { status: 500 })
+    } else {
+      const { error: insErr } = await sb.from('staff_weekly_pay').insert({
+        staff_name,
+        year:           Number(year),
+        week_number:    Number(week_number),
+        week_label:     weekLabel,
+        team:           'Manager',
+        payment_method: 'Crypto',
+        paid:           false,
+        month_key:      monthKey,
+        ...payload,
+      })
+      if (insErr) return Response.json({ error: insErr.message }, { status: 500 })
+    }
+
+    return Response.json({ ok: true, weekPay, weeksInMonth: weeks, month: mon.getUTCMonth() })
+  }
 
   // ── Login check ──────────────────────────────────────────────────────────────
   if (body.action === 'login') {

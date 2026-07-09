@@ -7,7 +7,7 @@ export async function POST(request: NextRequest) {
   const { rows, type } = body
 
   if (type === 'revenue') {
-    const results = { imported: 0, errors: [] as string[], models: [] as string[] }
+    const results = { imported: 0, errors: [] as string[], models: [] as string[], newModels: [] as string[] }
     const { error } = await sb.from('revenue_daily').upsert(rows, {
       onConflict: 'date,model_name,platform',
       ignoreDuplicates: false,
@@ -17,6 +17,26 @@ export async function POST(request: NextRequest) {
     } else {
       results.imported = rows.length
       results.models = Array.from(new Set(rows.map((r: Record<string, string>) => r.model_name).filter(Boolean)))
+
+      // Auto-add any model names not yet in the models table
+      const uniqueModelNames: string[] = results.models
+      if (uniqueModelNames.length > 0) {
+        const { data: existingModels } = await sb.from('models').select('name')
+        const existingNames = new Set((existingModels ?? []).map((m: { name: string }) => m.name.toLowerCase()))
+        const newModelNames = uniqueModelNames.filter(n => !existingNames.has(n.toLowerCase()))
+        if (newModelNames.length > 0) {
+          const inserts = newModelNames.map(name => ({
+            name,
+            platform: 'onlyfans',
+            pay_structure: 'split',
+            onboarding_day: 1,
+            onboarding_complete: false,
+            exempt_this_week: false,
+          }))
+          const { error: insertErr } = await sb.from('models').insert(inserts)
+          if (!insertErr) results.newModels = newModelNames
+        }
+      }
     }
     return Response.json(results)
   }
@@ -48,89 +68,98 @@ export async function POST(request: NextRequest) {
       source: row.source ?? null,
       assigned_to: null,
     }))
-    // Deduplicate by (tracking_link, model) — last occurrence wins
+    // Deduplicate by (tracking_link, model) pair — matches the DB constraint
     const deduped = new Map<string, typeof inserts[0]>()
     for (const row of inserts) {
-      const key = `${row.tracking_link}||${row.model ?? ''}`
-      deduped.set(key, row)
+      const key = `${row.tracking_link}|||${row.model ?? ''}`
+      if (!deduped.has(key)) deduped.set(key, row)
     }
     const uniqueInserts = Array.from(deduped.values())
 
-    // Fetch existing (tracking_link, model, assigned_to) — assigned_to needed to protect manual fields
-    const existingAll: Array<{ tracking_link: string; model: string | null; assigned_to: string | null }> = []
-    for (let p = 0; ; p += 1000) {
-      const { data: page } = await sb.from('tracking_links').select('tracking_link,model,assigned_to').range(p, p + 999)
-      if (!page || page.length === 0) break
-      existingAll.push(...page)
-      if (page.length < 1000) break
+    const BATCH    = 500
+    const PARALLEL = 20
+
+    // Paginate through all existing rows — PostgREST server max_rows caps .limit() silently
+    const PAGE_SIZE = 1000
+    const allExisting: { tracking_link: string; model: string | null; assigned_to: string | null; amount_spent: number | null }[] = []
+    for (let page = 0; ; page++) {
+      const { data, error: fetchErr } = await sb
+        .from('tracking_links')
+        .select('tracking_link, model, assigned_to, amount_spent')
+        .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
+      if (fetchErr) { results.errors.push(`Fetch: ${fetchErr.message}`); return Response.json(results) }
+      if (!data || data.length === 0) break
+      allExisting.push(...data)
+      if (data.length < PAGE_SIZE) break
     }
-    const existingMap = new Map(existingAll.map(r => [`${r.tracking_link}||${r.model ?? ''}`, r]))
 
-    const newRows = uniqueInserts.filter(r => !existingMap.has(`${r.tracking_link}||${r.model ?? ''}`))
-    const updateRows = uniqueInserts.filter(r => existingMap.has(`${r.tracking_link}||${r.model ?? ''}`))
+    // Key by (tracking_link, model) to match constraint — same as dedup key
+    const existingMap = new Map(allExisting.map(r => [`${r.tracking_link}|||${r.model ?? ''}`, r]))
 
-    const BATCH = 500
+    const newRows    = uniqueInserts.filter(r => !existingMap.has(`${r.tracking_link}|||${r.model ?? ''}`))
+    const updateRows = uniqueInserts.filter(r =>  existingMap.has(`${r.tracking_link}|||${r.model ?? ''}`))
 
-    // Insert brand new links
+    // Insert genuinely new rows in batches
     for (let i = 0; i < newRows.length; i += BATCH) {
       const { error } = await sb.from('tracking_links').insert(newRows.slice(i, i + BATCH))
       if (error) results.errors.push(`Insert: ${error.message}`)
       else results.imported += newRows.slice(i, i + BATCH).length
     }
 
-    // Update stats only on existing links (preserves assigned_to and manually-entered costs)
-    for (const row of updateRows) {
-      const existing = existingMap.get(`${row.tracking_link}||${row.model ?? ''}`)
-      const isPaidGG = existing?.assigned_to === 'paidgg'
-
-      const updatePayload: Record<string, unknown> = {
-        subs_received: row.subs_received,
-        subs_delivered: row.subs_delivered,
-        start_date: row.start_date,
-        clicks: row.clicks,
-        subscription_cvr: row.subscription_cvr,
-        earnings: row.earnings,
-        spending_cvr: row.spending_cvr,
-        fans_who_spent: row.fans_who_spent,
-        profit: row.profit,
-        cpc: row.cpc,
-        epc: row.epc,
-        cps: row.cps,
-        aeps: row.aeps,
-        roi: row.roi,
-        source: row.source,
-      }
-
-      // Preserve manually-entered GG cost — never let a CSV re-import zero it out
-      if (!isPaidGG) {
-        updatePayload.amount_spent = row.amount_spent
-      }
-
-      const { error } = await sb
-        .from('tracking_links')
-        .update(updatePayload)
-        .eq('tracking_link', row.tracking_link as string)
-        .eq('model', row.model as string)
-      if (error) results.errors.push(`Update ${row.tracking_link}: ${error.message}`)
-      else results.imported++
+    // Update stats on existing rows — match by (tracking_link, model) to avoid touching other rows
+    for (let i = 0; i < updateRows.length; i += PARALLEL) {
+      await Promise.all(updateRows.slice(i, i + PARALLEL).map(async row => {
+        const key      = `${row.tracking_link}|||${row.model ?? ''}`
+        const existing = existingMap.get(key)
+        const isPaidGG = existing?.assigned_to === 'paidgg'
+        const statsOnly = {
+          subs_received:    row.subs_received,
+          subs_delivered:   row.subs_delivered,
+          start_date:       row.start_date,
+          clicks:           row.clicks,
+          subscription_cvr: row.subscription_cvr,
+          earnings:         row.earnings,
+          spending_cvr:     row.spending_cvr,
+          fans_who_spent:   row.fans_who_spent,
+          profit:           row.profit,
+          cpc:              row.cpc,
+          epc:              row.epc,
+          cps:              row.cps,
+          aeps:             row.aeps,
+          roi:              row.roi,
+          source:           row.source,
+          ...(isPaidGG ? {} : { amount_spent: row.amount_spent }),
+        }
+        // Match the specific row by both tracking_link and model (NULL-safe)
+        let query = sb.from('tracking_links').update(statsOnly).eq('tracking_link', row.tracking_link as string)
+        if (row.model) {
+          query = query.eq('model', row.model)
+        } else {
+          query = query.is('model', null)
+        }
+        const { error } = await query
+        if (error) results.errors.push(`Update: ${error.message}`)
+        else results.imported++
+      }))
     }
 
-    // Write snapshots for every link in this import (new + updated)
+    // Write snapshots in parallel batches
     const snappedAt = new Date().toISOString()
     const snapRows = uniqueInserts.map(row => ({
       tracking_link: row.tracking_link,
-      model: row.model ?? null,
+      model:         row.model ?? null,
       subs_received: Number(row.subs_received) || 0,
-      snapped_at: snappedAt,
+      snapped_at:    snappedAt,
     }))
-    let snapshotErrors = 0
-    for (let i = 0; i < snapRows.length; i += BATCH) {
-      const { error } = await sb.from('tracking_snapshots').insert(snapRows.slice(i, i + BATCH))
-      if (error) snapshotErrors++
-    }
-    if (snapshotErrors > 0) {
-      results.errors.push(`Snapshot write failed (${snapshotErrors} batch${snapshotErrors > 1 ? 'es' : ''}) — ensure the tracking_snapshots table exists in Supabase`)
-    }
+    await Promise.all(
+      Array.from({ length: Math.ceil(snapRows.length / BATCH) }, (_, i) =>
+        Promise.resolve(
+          sb.from('tracking_snapshots').insert(snapRows.slice(i * BATCH, (i + 1) * BATCH))
+        ).then(({ error }: { error: { message: string } | null }) => {
+          if (error) results.errors.push(`Snapshot: ${error.message}`)
+        })
+      )
+    )
 
     return Response.json(results)
   }

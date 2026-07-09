@@ -7,13 +7,19 @@ export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl
   const period = searchParams.get('period') ?? 'month'
   const model = searchParams.get('model') ?? 'all'
-  const platforms = searchParams.get('platforms') ?? 'onlyfans_main,onlyfans_2nd'
+  const platforms = searchParams.get('platforms') ?? 'onlyfans_1st,onlyfans_2nd'
 
   const today = new Date()
   let dateFrom: string
   let dateTo: string
 
-  if (period === 'yesterday') {
+  const fromParam = searchParams.get('from')
+  const toParam = searchParams.get('to')
+
+  if (fromParam && toParam) {
+    dateFrom = fromParam
+    dateTo = toParam
+  } else if (period === 'yesterday') {
     dateFrom = dateTo = format(subDays(today, 1), 'yyyy-MM-dd')
   } else if (period === 'day') {
     dateFrom = dateTo = format(today, 'yyyy-MM-dd')

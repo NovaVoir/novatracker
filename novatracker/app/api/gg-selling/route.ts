@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const sb = getSupabase()
   const body = await request.json()
-  const { model, client_name, package_price, deal_amount, subs_delivered, start_date, end_date, notes } = body
+  const { model, client_name, package_price, deal_amount, subs_delivered, sale_date, start_date, end_date, notes } = body
 
   if (!model) return Response.json({ error: 'model is required' }, { status: 400 })
   if (!deal_amount) return Response.json({ error: 'deal_amount is required' }, { status: 400 })
@@ -33,6 +33,7 @@ export async function POST(request: NextRequest) {
       package_price: package_price || 0,
       deal_amount: deal_amount || 100,
       subs_delivered: subs_delivered || 0,
+      sale_date: sale_date || null,
       start_date: start_date || null,
       end_date: end_date || null,
       notes: notes || '',

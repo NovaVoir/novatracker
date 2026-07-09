@@ -40,6 +40,8 @@ interface WeeklyPay {
   total_pay: number
   deductions: number | null
   deduction_note: string | null
+  bonus: number | null
+  bonus_note: string | null
   crypto_address: string | null
   paid: boolean
   month_key: string | null
@@ -128,6 +130,8 @@ function parseWeeklyRow(row: Record<string, string>): Omit<WeeklyPay, 'id'> | nu
     total_pay:       parseMoney(row[totalPayKey] ?? '0'),
     deductions:      null,
     deduction_note:  null,
+    bonus:           null,
+    bonus_note:      null,
     crypto_address:  row[cryptoKey] ?? null,
     paid:            parseBool(row[paidKey] ?? ''),
     month_key:       row[monthKey] ?? null,
@@ -435,6 +439,24 @@ function isoWeekStart(year: number, week: number): Date {
   return new Date(week1Mon.getTime() + (week - 1) * 7 * 86400000)
 }
 
+// Returns the fraction of an ISO week that falls in the given month (0–1)
+function weekMonthFraction(year: number, week: number, month: number): number {
+  const start = isoWeekStart(year, week)
+  let days = 0
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(start.getTime() + i * 86400000)
+    if (d.getMonth() === month) days++
+  }
+  return days / 7
+}
+
+// Returns true if the week spans two different months
+function isOverlapWeek(year: number, week: number): boolean {
+  const start = isoWeekStart(year, week)
+  const end   = new Date(start.getTime() + 6 * 86400000)
+  return start.getMonth() !== end.getMonth()
+}
+
 function weekDateRange(year: number, week: number): string {
   const SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
   const start = isoWeekStart(year, week)
@@ -452,7 +474,12 @@ function StaffCostSummary({ records, viewYear, viewMonth }: {
 }) {
   const monthKey     = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
   const thisMonth    = records.filter(r => r.month_key === monthKey)
-  const totalMonthly = thisMonth.reduce((s, r) => s + (r.total_pay ?? 0) - (r.deductions ?? 0), 0)
+  const totalMonthly = thisMonth.reduce((s, r) => {
+    const fraction = (r.week_number && r.year && isOverlapWeek(r.year, r.week_number))
+      ? weekMonthFraction(r.year, r.week_number, viewMonth)
+      : 1
+    return s + ((r.total_pay ?? 0) - (r.deductions ?? 0) + (r.bonus ?? 0)) * fraction
+  }, 0)
 
   if (totalMonthly === 0) return null
 
@@ -492,6 +519,14 @@ function PaySummary({
 }) {
   const [filterStaff, setFilterStaff]       = useState<string>('all')
   const [filterPaid, setFilterPaid]         = useState<'all' | 'paid' | 'unpaid'>('all')
+  const [activeStaff, setActiveStaff]       = useState<string[]>([])
+
+  useEffect(() => {
+    fetch('/api/staff-accounts')
+      .then(r => r.json())
+      .then(data => setActiveStaff((data ?? []).filter((a: { active: boolean }) => a.active).map((a: { staff_name: string }) => a.staff_name)))
+      .catch(() => {})
+  }, [])
   const [updating, setUpdating]             = useState<string | null>(null)
   const [deleting, setDeleting]             = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete]   = useState<string | null>(null)
@@ -502,6 +537,11 @@ function PaySummary({
   const [deductAmt, setDeductAmt]           = useState('')
   const [deductNote, setDeductNote]         = useState('')
   const [deductSaving, setDeductSaving]     = useState(false)
+  // Bonus state
+  const [bonusId, setBonusId]               = useState<string | null>(null)
+  const [bonusAmt, setBonusAmt]             = useState('')
+  const [bonusNote, setBonusNote]           = useState('')
+  const [bonusSaving, setBonusSaving]       = useState(false)
 
   const monthKey     = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
   const allStaff     = [...new Set(records.map(r => r.staff_name))].sort()
@@ -509,19 +549,33 @@ function PaySummary({
   // Filter to selected month first, then apply staff / paid filters
   const monthRecords = records.filter(r => r.month_key === monthKey)
   const filtered     = monthRecords.filter(r => {
+    if ((r.total_pay ?? 0) === 0) return false
     if (filterStaff !== 'all' && r.staff_name !== filterStaff) return false
     if (filterPaid  === 'paid'   && !r.paid) return false
     if (filterPaid  === 'unpaid' && r.paid)  return false
     return true
   })
 
-  const netPay = (r: WeeklyPay) => (r.total_pay ?? 0) - (r.deductions ?? 0)
+  const netPay = (r: WeeklyPay) => (r.total_pay ?? 0) - (r.deductions ?? 0) + (r.bonus ?? 0)
 
   const monthTotal  = monthRecords.reduce((s, r) => s + netPay(r), 0)
   const monthUnpaid = monthRecords.filter(r => !r.paid).reduce((s, r) => s + netPay(r), 0)
 
-  // Collect distinct week numbers from filtered records, earliest first
-  const weekNums = [...new Set(filtered.map(r => r.week_number).filter((n): n is number => n !== null))].sort((a, b) => a - b)
+  // Collect distinct week numbers — include overlap weeks from adjacent months that touch viewMonth
+  // viewMonth is 0-indexed (Jan=0), matching Date.getMonth()
+  const weekNumSet = new Set(filtered.map(r => r.week_number).filter((n): n is number => n !== null))
+  for (const r of records) {
+    if (r.week_number === null || r.year == null || r.year !== viewYear) continue
+    if ((r.total_pay ?? 0) === 0) continue
+    if (isOverlapWeek(r.year, r.week_number)) {
+      const start = isoWeekStart(r.year, r.week_number)
+      const end   = new Date(start.getTime() + 6 * 86400000)
+      if (start.getMonth() === viewMonth || end.getMonth() === viewMonth) {
+        weekNumSet.add(r.week_number)
+      }
+    }
+  }
+  const weekNums = [...weekNumSet].sort((a, b) => a - b)
 
   // Active week — default to the most recent (last) week whenever weekNums changes
   const activeWeek = selectedWeek !== null && weekNums.includes(selectedWeek)
@@ -566,6 +620,7 @@ function PaySummary({
   }
 
   function openDeduct(r: WeeklyPay) {
+    setBonusId(null)
     setDeductId(r.id)
     setDeductAmt(r.deductions ? String(r.deductions) : '')
     setDeductNote(r.deduction_note ?? '')
@@ -581,10 +636,31 @@ function PaySummary({
     })
     setDeductSaving(false)
     if (res.ok) {
-      onTogglePaid(r.id, r.paid) // trigger re-render via parent state update
-      // Optimistic update
+      onTogglePaid(r.id, r.paid)
       setDeductId(null)
-      // Signal parent to reload
+      window.dispatchEvent(new Event('staff-pay-refresh'))
+    }
+  }
+
+  function openBonus(r: WeeklyPay) {
+    setDeductId(null)
+    setBonusId(r.id)
+    setBonusAmt(r.bonus ? String(r.bonus) : '')
+    setBonusNote(r.bonus_note ?? '')
+  }
+
+  async function saveBonus(r: WeeklyPay) {
+    const amount = parseFloat(bonusAmt) || 0
+    setBonusSaving(true)
+    const res = await fetch('/api/staff-pay', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: r.id, bonus: amount, bonus_note: bonusNote || null }),
+    })
+    setBonusSaving(false)
+    if (res.ok) {
+      onTogglePaid(r.id, r.paid)
+      setBonusId(null)
       window.dispatchEvent(new Event('staff-pay-refresh'))
     }
   }
@@ -644,6 +720,8 @@ function PaySummary({
             const wYear    = wr[0]?.year ?? viewYear
             const dr       = weekDateRange(wYear, weekNum)
             const isActive = weekNum === activeWeek
+            const overlap  = isOverlapWeek(wYear, weekNum)
+            const fraction = overlap ? weekMonthFraction(wYear, weekNum, viewMonth) : 1
             return (
               <button
                 key={weekNum}
@@ -659,12 +737,20 @@ function PaySummary({
                   transition: 'all 0.15s',
                 }}
               >
-                <div style={{ color: isActive ? ORANGE : '#ccc', fontSize: 13, fontWeight: 800, whiteSpace: 'nowrap' }}>
-                  Week {weekNum}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ color: isActive ? ORANGE : '#ccc', fontSize: 13, fontWeight: 800, whiteSpace: 'nowrap' }}>
+                    Week {weekNum}
+                  </span>
+                  {overlap && (
+                    <span style={{ fontSize: 9, fontWeight: 700, color: '#a78bfa', background: '#2e1065', borderRadius: 4, padding: '1px 5px', whiteSpace: 'nowrap' }}>
+                      OVERLAP
+                    </span>
+                  )}
                 </div>
                 <div style={{ color: MUTED, fontSize: 10, marginTop: 1, whiteSpace: 'nowrap' }}>{dr}</div>
                 <div style={{ display: 'flex', gap: 8, marginTop: 4, alignItems: 'center' }}>
                   <span style={{ color: isActive ? ORANGE : '#888', fontSize: 12, fontWeight: 700, fontFamily: 'monospace' }}>{fmtK(wTotal)}</span>
+                  {overlap && <span style={{ color: '#a78bfa', fontSize: 10 }}>{Math.round(fraction * 100)}% this month</span>}
                   {wUnpaid > 0 && (
                     <span style={{ color: RED, fontSize: 10, fontWeight: 700, background: RED + '15', borderRadius: 4, padding: '1px 5px' }}>
                       {fmtK(wUnpaid)} due
@@ -685,11 +771,28 @@ function PaySummary({
           </div>
         ) : activeWeek === null ? null : (() => {
           const weekNum   = activeWeek
-          const weekRecords = filtered.filter(r => r.week_number === weekNum)
+          // For overlap weeks, show ALL staff from both months — content is identical in each tab
+          const weekYear0 = (filtered.find(r => r.week_number === weekNum) ?? records.find(r => r.week_number === weekNum))?.year ?? viewYear
+          const weekRecords = (isOverlapWeek(weekYear0, weekNum)
+            ? records.filter(r =>
+                r.week_number === weekNum && r.year === weekYear0 &&
+                (r.total_pay ?? 0) !== 0 &&
+                (filterStaff === 'all' || r.staff_name === filterStaff) &&
+                (filterPaid !== 'paid' || r.paid) &&
+                (filterPaid !== 'unpaid' || !r.paid)
+              )
+            : filtered.filter(r => r.week_number === weekNum)
+          ).sort((a, b) => a.staff_name.localeCompare(b.staff_name))
           const weekTotal   = weekRecords.reduce((s, r) => s + netPay(r), 0)
           const weekUnpaid  = weekRecords.filter(r => !r.paid).reduce((s, r) => s + netPay(r), 0)
-          const weekYear    = weekRecords[0]?.year ?? viewYear
+          const weekYear    = weekYear0
           const dateRange   = weekDateRange(weekYear, weekNum)
+          const overlap     = isOverlapWeek(weekYear, weekNum)
+          const fraction    = overlap ? weekMonthFraction(weekYear, weekNum, viewMonth) : 1
+          const submittedCount = activeStaff.length > 0
+            ? weekRecords.filter(r => activeStaff.includes(r.staff_name)).length
+            : weekRecords.length
+          const totalActive = activeStaff.length || weekRecords.length
 
           return (
             <div key={weekNum} style={{ marginBottom: 0 }}>
@@ -705,7 +808,22 @@ function PaySummary({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <div style={{ width: 3, height: 22, background: ORANGE, borderRadius: 999, flexShrink: 0 }} />
                   <div>
-                    <div style={{ color: '#fff', fontSize: 15, fontWeight: 800 }}>Week {weekNum}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span style={{ color: '#fff', fontSize: 15, fontWeight: 800 }}>Week {weekNum}</span>
+                      {overlap && (
+                        <span style={{ fontSize: 10, fontWeight: 700, color: '#a78bfa', background: '#2e1065', border: '1px solid #4c1d95', borderRadius: 5, padding: '2px 8px' }}>
+                          OVERLAP · {Math.round(fraction * 100)}% this month
+                        </span>
+                      )}
+                      <span style={{
+                        background: submittedCount === totalActive ? '#052e16' : '#1a1200',
+                        color: submittedCount === totalActive ? '#22c55e' : '#f59e0b',
+                        border: `1px solid ${submittedCount === totalActive ? '#166534' : '#92400e'}`,
+                        borderRadius: 20, padding: '2px 10px', fontSize: 11, fontWeight: 700,
+                      }}>
+                        {submittedCount}/{totalActive} submitted
+                      </span>
+                    </div>
                     <div style={{ color: MUTED, fontSize: 11, marginTop: 2 }}>
                       {dateRange} · {weekRecords.length} staff member{weekRecords.length !== 1 ? 's' : ''}
                     </div>
@@ -751,7 +869,9 @@ function PaySummary({
                       const isCopied     = copiedAddr === r.id
 
                       const hasDeduction  = (r.deductions ?? 0) > 0
+                      const hasBonus      = (r.bonus ?? 0) > 0
                       const isDeducting   = deductId === r.id
+                      const isBonusing    = bonusId === r.id
 
                       return (
                         <tr key={r.id} style={{ borderBottom: i < weekRecords.length - 1 ? '1px solid ' + BORDER : 'none', background: i % 2 === 0 ? 'transparent' : CARD2, opacity: isDeleting ? 0.4 : 1, transition: 'opacity 0.2s' }}>
@@ -781,7 +901,7 @@ function PaySummary({
                             )}
                           </td>
 
-                          {/* Total pay + optional deduction */}
+                          {/* Total pay + optional deduction + optional bonus */}
                           <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                             {isDeducting ? (
                               /* Inline deduction form */
@@ -810,10 +930,37 @@ function PaySummary({
                                   </button>
                                 </div>
                               </div>
+                            ) : isBonusing ? (
+                              /* Inline bonus form */
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end', minWidth: 200 }}>
+                                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                  <span style={{ color: GREEN, fontSize: 13, fontWeight: 700 }}>+$</span>
+                                  <input
+                                    type="number" min="0" step="0.01" autoFocus
+                                    value={bonusAmt}
+                                    onChange={e => setBonusAmt(e.target.value)}
+                                    placeholder="0.00"
+                                    style={{ width: 80, background: '#0d0d0d', border: `1px solid ${GREEN}66`, borderRadius: 6, color: '#fff', fontSize: 13, padding: '4px 8px', outline: 'none', textAlign: 'right', fontFamily: 'monospace' }}
+                                  />
+                                </div>
+                                <input
+                                  type="text"
+                                  value={bonusNote}
+                                  onChange={e => setBonusNote(e.target.value)}
+                                  placeholder="Reason (optional)"
+                                  style={{ width: '100%', background: '#0d0d0d', border: '1px solid #2a2a2a', borderRadius: 6, color: '#aaa', fontSize: 11, padding: '4px 8px', outline: 'none' }}
+                                />
+                                <div style={{ display: 'flex', gap: 6 }}>
+                                  <button onClick={() => setBonusId(null)} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #333', background: 'transparent', color: MUTED, fontSize: 11, cursor: 'pointer' }}>Cancel</button>
+                                  <button onClick={() => saveBonus(r)} disabled={bonusSaving} style={{ padding: '4px 10px', borderRadius: 6, border: 'none', background: GREEN, color: '#fff', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
+                                    {bonusSaving ? '…' : 'Save'}
+                                  </button>
+                                </div>
+                              </div>
                             ) : (
                               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
                                 {/* Earned amount */}
-                                <span style={{ color: hasDeduction ? MUTED : ORANGE, fontSize: hasDeduction ? 14 : 20, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -0.5, textDecoration: hasDeduction ? 'line-through' : 'none' }}>
+                                <span style={{ color: (hasDeduction || hasBonus) ? MUTED : ORANGE, fontSize: (hasDeduction || hasBonus) ? 14 : 20, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -0.5, textDecoration: (hasDeduction || hasBonus) ? 'line-through' : 'none' }}>
                                   {fmt(r.total_pay)}
                                 </span>
                                 {/* Deduction line */}
@@ -822,20 +969,34 @@ function PaySummary({
                                     −{fmt(r.deductions ?? 0)} deduction
                                   </span>
                                 )}
+                                {/* Bonus line */}
+                                {hasBonus && (
+                                  <span style={{ color: GREEN, fontSize: 11, fontWeight: 700, fontFamily: 'monospace' }}>
+                                    +{fmt(r.bonus ?? 0)} bonus
+                                  </span>
+                                )}
                                 {/* Net pay */}
-                                {hasDeduction && (
+                                {(hasDeduction || hasBonus) && (
                                   <span style={{ color: ORANGE, fontSize: 18, fontWeight: 900, fontFamily: 'monospace', letterSpacing: -0.5 }}>
                                     {fmt(netPay(r))}
                                   </span>
                                 )}
-                                {/* Deduction note */}
+                                {/* Notes */}
                                 {hasDeduction && r.deduction_note && (
                                   <span style={{ color: MUTED, fontSize: 10 }}>{r.deduction_note}</span>
                                 )}
-                                {/* Edit deduction button */}
-                                <button onClick={() => openDeduct(r)} style={{ marginTop: 2, padding: '2px 8px', borderRadius: 5, border: `1px solid ${hasDeduction ? RED + '55' : '#2a2a2a'}`, background: 'transparent', color: hasDeduction ? RED : '#444', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}>
-                                  {hasDeduction ? '✎ Edit deduction' : '+ Deduct'}
-                                </button>
+                                {hasBonus && r.bonus_note && (
+                                  <span style={{ color: MUTED, fontSize: 10 }}>{r.bonus_note}</span>
+                                )}
+                                {/* Action buttons */}
+                                <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
+                                  <button onClick={() => openDeduct(r)} style={{ padding: '2px 8px', borderRadius: 5, border: `1px solid ${hasDeduction ? RED + '55' : '#2a2a2a'}`, background: 'transparent', color: hasDeduction ? RED : '#444', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}>
+                                    {hasDeduction ? '✎ Deduction' : '− Deduct'}
+                                  </button>
+                                  <button onClick={() => openBonus(r)} style={{ padding: '2px 8px', borderRadius: 5, border: `1px solid ${hasBonus ? GREEN + '55' : '#2a2a2a'}`, background: 'transparent', color: hasBonus ? GREEN : '#444', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}>
+                                    {hasBonus ? '✎ Bonus' : '+ Bonus'}
+                                  </button>
+                                </div>
                               </div>
                             )}
                           </td>
@@ -1210,6 +1371,7 @@ function StaffAccountsSection() {
                 <option value="Chatting">Chatting</option>
                 <option value="Serbians">Serbians</option>
                 <option value="Marketing">Marketing</option>
+                <option value="Manager">Manager</option>
               </select>
             </div>
             <div>
@@ -1302,13 +1464,37 @@ function StaffAccountsSection() {
                               <option value="Chatting">Chatting</option>
                               <option value="Marketing">Marketing</option>
                               <option value="Serbians">Serbians</option>
+                              <option value="Manager">Manager</option>
                             </select>
                           </div>
                         </div>
                         <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10, marginBottom: 12 }}>
                           <div>
-                            <label style={lbl}>Crypto Wallet</label>
-                            <input value={editForm.crypto_address} onChange={e => setEditForm(f => ({ ...f, crypto_address: e.target.value }))} placeholder="0x…" style={{ ...inp, fontFamily: 'monospace', fontSize: 12 }} />
+                            <label style={lbl}>
+                              Crypto Wallet
+                              {editForm.crypto_address && (
+                                <span style={{ color: MUTED, textTransform: 'none', letterSpacing: 0, fontWeight: 400, marginLeft: 6 }}>
+                                  (set by staff — clear only if incorrect)
+                                </span>
+                              )}
+                            </label>
+                            {editForm.crypto_address ? (
+                              <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                                <span style={{ flex: 1, color: '#888', fontSize: 11, fontFamily: 'monospace', background: '#0d0d0d', border: '1px solid #2a2a2a', borderRadius: 8, padding: '9px 12px', wordBreak: 'break-all', lineHeight: 1.5, display: 'block' }}>
+                                  {editForm.crypto_address}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditForm(f => ({ ...f, crypto_address: '' }))}
+                                  title="Clear wallet address"
+                                  style={{ flexShrink: 0, padding: '8px 12px', borderRadius: 8, border: `1px solid ${RED}44`, background: RED + '11', color: RED, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                                >
+                                  Clear
+                                </button>
+                              </div>
+                            ) : (
+                              <input value={editForm.crypto_address} onChange={e => setEditForm(f => ({ ...f, crypto_address: e.target.value }))} placeholder="0x… (staff can update via portal)" style={{ ...inp, fontFamily: 'monospace', fontSize: 12 }} />
+                            )}
                           </div>
                           <div>
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>

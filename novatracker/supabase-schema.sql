@@ -129,3 +129,57 @@ GRANT ALL ON tracking_snapshots TO anon;
 GRANT ALL ON tracking_snapshots TO authenticated;
 GRANT ALL ON SEQUENCE tracking_snapshots_id_seq TO anon;
 GRANT ALL ON SEQUENCE tracking_snapshots_id_seq TO authenticated;
+
+-- ── Swaps table column additions (run these in Supabase SQL editor if missing) ──
+ALTER TABLE swaps ADD COLUMN IF NOT EXISTS telegram_handle TEXT;
+ALTER TABLE swaps ADD COLUMN IF NOT EXISTS onlyfans_username TEXT;
+ALTER TABLE swaps ADD COLUMN IF NOT EXISTS content_url TEXT;
+ALTER TABLE swaps ADD COLUMN IF NOT EXISTS content_url_2 TEXT;
+ALTER TABLE swaps ADD COLUMN IF NOT EXISTS caption TEXT;
+ALTER TABLE swaps ADD COLUMN IF NOT EXISTS agreed_gg INTEGER;
+ALTER TABLE swaps ADD COLUMN IF NOT EXISTS end_date DATE;
+ALTER TABLE swaps ADD COLUMN IF NOT EXISTS stop_reason TEXT;
+ALTER TABLE swaps ADD COLUMN IF NOT EXISTS subs_updated_at TIMESTAMPTZ;
+
+-- Swap Groups (internal swap team assignments)
+CREATE TABLE IF NOT EXISTS swap_groups (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  team_number INTEGER NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS swap_group_members (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  group_id UUID REFERENCES swap_groups(id) ON DELETE CASCADE,
+  model_name TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(group_id, model_name)
+);
+GRANT ALL ON swap_groups TO anon;
+GRANT ALL ON swap_groups TO authenticated;
+GRANT ALL ON swap_group_members TO anon;
+GRANT ALL ON swap_group_members TO authenticated;
+
+-- ── Platform split: add platform column to swap tables and seed Fansly models ──
+-- Run these in the Supabase SQL editor
+
+-- Add platform to swap_groups and swap_group_members
+ALTER TABLE swap_groups ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'onlyfans';
+ALTER TABLE swap_group_members ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'onlyfans';
+
+-- Seed Fansly model entries (models that have both OF and Fansly accounts)
+INSERT INTO models (name, platform, pay_structure, salary_amount, split_percentage, onboarding_day, onboarding_complete, exempt_this_week)
+SELECT t.name, 'fansly', t.pay_structure, t.salary_amount, t.split_percentage, 1, false, false
+FROM (VALUES
+  ('Lily',   'split',  NULL::numeric, 50::numeric),
+  ('Emily',  'split',  NULL::numeric, 50::numeric),
+  ('Julia',  'salary', 700::numeric,  NULL::numeric),
+  ('Mia',    'salary', 650::numeric,  NULL::numeric),
+  ('Olivia', 'salary', 900::numeric,  NULL::numeric),
+  ('Rosa',   'salary', 800::numeric,  NULL::numeric),
+  ('Luna',   'salary', 1000::numeric, NULL::numeric)
+) AS t(name, pay_structure, salary_amount, split_percentage)
+WHERE NOT EXISTS (SELECT 1 FROM models WHERE models.name = t.name AND models.platform = 'fansly');
+
+-- Ensure Madison is platform='fansly'
+UPDATE models SET platform = 'fansly' WHERE name = 'Madison' AND platform != 'fansly';

@@ -141,3 +141,25 @@ export async function PATCH(request: NextRequest) {
 
   return Response.json({ ok: true })
 }
+
+export async function DELETE(request: NextRequest) {
+  const sb = getSupabase()
+  const { searchParams } = new URL(request.url)
+  const idParam = searchParams.get('id')
+
+  if (idParam) {
+    const { error } = await sb.from('tracking_links').delete().eq('id', Number(idParam))
+    if (error) return Response.json({ error: error.message }, { status: 500 })
+    return Response.json({ ok: true })
+  }
+
+  // Bulk delete
+  const body = await request.json().catch(() => null)
+  if (body?.ids && Array.isArray(body.ids)) {
+    const { error } = await sb.from('tracking_links').delete().in('id', body.ids)
+    if (error) return Response.json({ error: error.message }, { status: 500 })
+    return Response.json({ ok: true, deleted: body.ids.length })
+  }
+
+  return Response.json({ error: 'No id or ids provided' }, { status: 400 })
+}

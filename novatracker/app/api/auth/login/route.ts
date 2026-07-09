@@ -10,6 +10,7 @@ export async function POST(request: NextRequest) {
     { username: 'Danelle', password: 'danelle2024',     role: 'admin' },
     { username: 'Bev',     password: 'bev2024',         role: 'swaps' },
     { username: 'Neil',    password: 'neil2024',        role: 'swaps' },
+    { username: 'Andrea',  password: 'andrea2024',      role: 'chatter' },
   ]
 
   // Both username and password are case-insensitive
