@@ -8,6 +8,12 @@ const CARD2  = '#161616'
 const BORDER = '#1e1e1e'
 const MUTED  = '#555'
 
+const PRESET_COLORS = [
+  '#EF4444', '#F97316', '#EAB308', '#22C55E', '#10B981',
+  '#06B6D4', '#3B82F6', '#6366F1', '#8B5CF6', '#A855F7',
+  '#EC4899', '#FF3EA5', '#84CC16', '#F59E0B', '#0EA5E9',
+]
+
 const PLATFORM_META: Record<string, { label: string; color: string }> = {
   onlyfans_1st: { label: 'OnlyFans',       color: '#00AFF0' },
   onlyfans_2nd: { label: 'OnlyFans (2nd)', color: '#9333EA' },
@@ -37,6 +43,8 @@ interface Creator {
   status: string
   type: string
   salary_amount: number | null
+  salary_frequency: string | null
+  salary_day: number | null
   infloww_name: string | null
   photo_url: string | null
   color: string
@@ -47,8 +55,15 @@ interface Creator {
 }
 
 const EMPTY_CREATOR = {
-  name: '', status: 'active', type: 'salary', salary_amount: '' as string | number,
-  infloww_name: '', color: '#888888', notes: '', start_date: '',
+  name: '', status: 'active', type: 'revenue_share',
+  salary_amount: '' as string | number,
+  salary_frequency: 'monthly', salary_day: '' as string | number,
+  infloww_name: '', color: PRESET_COLORS[5], notes: '', start_date: '',
+  // First account
+  acct_platform: 'onlyfans_1st',
+  acct_persona: '',
+  acct_email: '',
+  acct_password: '',
 }
 
 const EMPTY_ACCOUNT = {
@@ -118,10 +133,7 @@ function FormInput({ label, value, onChange, type = 'text', placeholder = '' }: 
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       <label style={{ fontSize: 11, color: MUTED, fontWeight: 600, letterSpacing: 0.5, textTransform: 'uppercase' }}>{label}</label>
       <input
-        type={type}
-        value={value}
-        placeholder={placeholder}
-        onChange={e => onChange(e.target.value)}
+        type={type} value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)}
         style={{
           background: CARD2, border: `1px solid ${BORDER}`, borderRadius: 8,
           padding: '8px 12px', color: '#eee', fontSize: 13, outline: 'none', width: '100%', boxSizing: 'border-box',
@@ -147,6 +159,29 @@ function FormSelect({ label, value, onChange, options }: {
   )
 }
 
+function ColorPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <label style={{ fontSize: 11, color: MUTED, fontWeight: 600, letterSpacing: 0.5, textTransform: 'uppercase' }}>Colour</label>
+      <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+        {PRESET_COLORS.map(c => (
+          <div
+            key={c}
+            onClick={() => onChange(c)}
+            style={{
+              width: 26, height: 26, borderRadius: '50%', background: c, cursor: 'pointer',
+              border: value === c ? `3px solid #fff` : '3px solid transparent',
+              boxSizing: 'border-box', flexShrink: 0,
+              boxShadow: value === c ? `0 0 0 2px ${c}` : 'none',
+              transition: 'transform 0.1s',
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function ModelsPage() {
@@ -162,7 +197,7 @@ export default function ModelsPage() {
     | { type: 'edit_account'; creator: Creator; account: Account }
     | null
 
-  const [modal, setModal]           = useState<Modal>(null)
+  const [modal, setModal]             = useState<Modal>(null)
   const [creatorForm, setCreatorForm] = useState({ ...EMPTY_CREATOR })
   const [accountForm, setAccountForm] = useState({ ...EMPTY_ACCOUNT })
 
@@ -186,8 +221,11 @@ export default function ModelsPage() {
     setCreatorForm({
       name: c.name, status: c.status, type: c.type,
       salary_amount: c.salary_amount ?? '',
+      salary_frequency: c.salary_frequency ?? 'monthly',
+      salary_day: c.salary_day ?? '',
       infloww_name: c.infloww_name ?? '', color: c.color,
       notes: c.notes ?? '', start_date: c.start_date ?? '',
+      acct_platform: 'onlyfans_1st', acct_persona: '', acct_email: '', acct_password: '',
     })
     setError(null)
     setModal({ type: 'edit_creator', creator: c })
@@ -216,6 +254,7 @@ export default function ModelsPage() {
   }
 
   async function saveCreator() {
+    if (!creatorForm.name.trim()) { setError('Name is required'); return }
     setSaving(true); setError(null)
     const isEdit = modal?.type === 'edit_creator'
     const body = {
@@ -224,6 +263,8 @@ export default function ModelsPage() {
       status: creatorForm.status,
       type: creatorForm.type,
       salary_amount: creatorForm.type === 'salary' ? (Number(creatorForm.salary_amount) || null) : null,
+      salary_frequency: creatorForm.type === 'salary' ? creatorForm.salary_frequency : null,
+      salary_day: creatorForm.type === 'salary' && creatorForm.salary_frequency === 'monthly' ? (Number(creatorForm.salary_day) || null) : null,
       infloww_name: creatorForm.infloww_name.trim() || null,
       color: creatorForm.color,
       notes: creatorForm.notes.trim() || null,
@@ -232,6 +273,25 @@ export default function ModelsPage() {
     const res  = await fetch('/api/creators', { method: isEdit ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const json = await res.json()
     if (json.error) { setError(json.error); setSaving(false); return }
+
+    // If adding a creator with a first account, create the account too
+    if (!isEdit && creatorForm.acct_email.trim()) {
+      const creatorId = json.creator?.id
+      if (creatorId) {
+        await fetch('/api/accounts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            creator_id: creatorId,
+            platform: creatorForm.acct_platform,
+            persona_name: creatorForm.acct_persona.trim() || creatorForm.name.trim() || null,
+            email: creatorForm.acct_email.trim(),
+            password: creatorForm.acct_password || null,
+          }),
+        })
+      }
+    }
+
     setModal(null); setSaving(false); load()
   }
 
@@ -281,7 +341,8 @@ export default function ModelsPage() {
 
   const cf = creatorForm
   const af = accountForm
-  const isFansly = af.platform.startsWith('fansly')
+  const isFanslyAcct = af.platform.startsWith('fansly')
+  const isFanslyNew  = cf.acct_platform.startsWith('fansly')
 
   return (
     <div style={{ minHeight: '100vh', background: BG, padding: '32px 24px', fontFamily: 'system-ui, sans-serif' }}>
@@ -306,15 +367,15 @@ export default function ModelsPage() {
         {/* Creator list */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {creators.map(creator => {
-            const used     = new Set(creator.accounts.map(a => a.platform))
-            const canAdd   = creator.accounts.length < 6
-            const ordered  = [...creator.accounts].sort((a, b) => a.platform.localeCompare(b.platform))
+            const used      = new Set(creator.accounts.map(a => a.platform))
+            const canAdd    = creator.accounts.length < 6
+            const ordered   = [...creator.accounts].sort((a, b) => a.platform.localeCompare(b.platform))
             const available = ALL_PLATFORMS.filter(p => !used.has(p))
 
             return (
               <div key={creator.id} style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
 
-                {/* Creator header row */}
+                {/* Creator header */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '16px 20px', borderBottom: ordered.length ? `1px solid ${BORDER}` : 'none' }}>
                   <div style={{ width: 4, height: 44, borderRadius: 2, background: creator.color, flexShrink: 0 }} />
                   <Avatar name={creator.name} photoUrl={creator.photo_url} color={creator.color} />
@@ -328,12 +389,19 @@ export default function ModelsPage() {
                         color: creator.type === 'salary' ? '#F97316' : '#A855F7',
                         border: `1px solid ${creator.type === 'salary' ? '#F9731640' : '#A855F740'}`,
                       }}>
-                        {creator.type === 'salary' ? `Salary £${creator.salary_amount?.toLocaleString() ?? '—'}/mo` : 'Revenue Share'}
+                        {creator.type === 'salary'
+                          ? `Salary $${creator.salary_amount?.toLocaleString() ?? '—'}${creator.salary_frequency === 'weekly' ? '/wk' : '/mo'}`
+                          : 'Revenue Share'}
                       </span>
-                      {creator.infloww_name && (
-                        <span style={{ fontSize: 10, color: '#444', fontStyle: 'italic' }}>Infloww: {creator.infloww_name}</span>
-                      )}
                     </div>
+                    {/* Infloww sync tag */}
+                    {creator.infloww_name && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4 }}>
+                        <span style={{ fontSize: 10, color: '#22C55E', fontWeight: 700 }}>⟳</span>
+                        <span style={{ fontSize: 11, color: '#3a6b3a' }}>Synced account:</span>
+                        <span style={{ fontSize: 11, color: '#22C55E', fontWeight: 600 }}>{creator.infloww_name}</span>
+                      </div>
+                    )}
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                     {canAdd && (
@@ -352,43 +420,53 @@ export default function ModelsPage() {
                 {/* Account slots */}
                 {ordered.length > 0 && (
                   <div style={{ padding: '12px 20px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {ordered.map(account => (
-                      <div key={account.id} style={{
-                        display: 'flex', alignItems: 'center', gap: 10,
-                        padding: '9px 12px', background: CARD2, borderRadius: 8,
-                        border: `1px solid ${account.active ? BORDER : '#111'}`,
-                        opacity: account.active ? 1 : 0.5,
-                      }}>
-                        <Toggle on={account.active} onChange={v => toggleAccount(account, v)} />
-                        <PlatformBadge platform={account.platform} />
-                        <span style={{ color: account.active ? '#ccc' : '#555', fontSize: 13, flex: 1, minWidth: 0 }}>
-                          {account.persona_name ?? creator.name}
-                        </span>
-                        {account.username && <span style={{ fontSize: 11, color: '#444' }}>@{account.username}</span>}
-                        {account.email && <span style={{ fontSize: 11, color: '#444', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{account.email}</span>}
-                        {account.platform.startsWith('fansly') && (
-                          <span style={{
-                            fontSize: 10, padding: '2px 6px', borderRadius: 4,
-                            background: account.has_token ? 'rgba(34,197,94,0.12)' : 'rgba(85,85,85,0.12)',
-                            color: account.has_token ? '#22C55E' : '#444',
-                            border: `1px solid ${account.has_token ? '#22C55E40' : '#2a2a2a'}`,
-                          }}>{account.has_token ? '● Token' : '○ No token'}</span>
-                        )}
-                        {account.split_percentage != null && (
-                          <span style={{ fontSize: 11, color: PLATFORM_META[account.platform]?.color ?? '#888' }}>
-                            {Math.round(account.split_percentage * 100)}%
-                          </span>
-                        )}
-                        <button onClick={() => openEditAccount(creator, account)} style={{
-                          padding: '3px 8px', borderRadius: 5, border: `1px solid ${BORDER}`,
-                          background: 'transparent', color: '#444', fontSize: 10, cursor: 'pointer',
-                        }}>Edit</button>
-                        <button onClick={() => deleteAccount(account.id)} style={{
-                          padding: '3px 8px', borderRadius: 5, border: '1px solid #2a1010',
-                          background: 'transparent', color: '#6b2020', fontSize: 10, cursor: 'pointer',
-                        }}>✕</button>
-                      </div>
-                    ))}
+                    {ordered.map(account => {
+                      const meta = PLATFORM_META[account.platform]
+                      return (
+                        <div key={account.id} style={{
+                          display: 'flex', alignItems: 'center', gap: 10,
+                          padding: '10px 14px', background: CARD2, borderRadius: 8,
+                          border: `1px solid ${account.active ? BORDER : '#111'}`,
+                          opacity: account.active ? 1 : 0.5,
+                        }}>
+                          <Toggle on={account.active} onChange={v => toggleAccount(account, v)} />
+                          <PlatformBadge platform={account.platform} />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ color: account.active ? '#ccc' : '#555', fontSize: 13, fontWeight: 600 }}>
+                              {account.persona_name ?? creator.name}
+                            </div>
+                            {account.email && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                                <span style={{ fontSize: 10, color: meta?.color ?? '#555', fontWeight: 700 }}>↳</span>
+                                <span style={{ fontSize: 11, color: '#444' }}>{account.email}</span>
+                              </div>
+                            )}
+                          </div>
+                          {account.username && <span style={{ fontSize: 11, color: '#444' }}>@{account.username}</span>}
+                          {account.platform.startsWith('fansly') && (
+                            <span style={{
+                              fontSize: 10, padding: '2px 6px', borderRadius: 4,
+                              background: account.has_token ? 'rgba(34,197,94,0.12)' : 'rgba(85,85,85,0.12)',
+                              color: account.has_token ? '#22C55E' : '#444',
+                              border: `1px solid ${account.has_token ? '#22C55E40' : '#2a2a2a'}`,
+                            }}>{account.has_token ? '⚡ Token' : 'No token'}</span>
+                          )}
+                          {account.split_percentage != null && (
+                            <span style={{ fontSize: 11, color: meta?.color ?? '#888' }}>
+                              {Math.round(account.split_percentage * 100)}%
+                            </span>
+                          )}
+                          <button onClick={() => openEditAccount(creator, account)} style={{
+                            padding: '3px 8px', borderRadius: 5, border: `1px solid ${BORDER}`,
+                            background: 'transparent', color: '#444', fontSize: 10, cursor: 'pointer',
+                          }}>Edit</button>
+                          <button onClick={() => deleteAccount(account.id)} style={{
+                            padding: '3px 8px', borderRadius: 5, border: '1px solid #2a1010',
+                            background: 'transparent', color: '#6b2020', fontSize: 10, cursor: 'pointer',
+                          }}>✕</button>
+                        </div>
+                      )
+                    })}
 
                     {/* Available slot hints */}
                     {available.length > 0 && (
@@ -425,77 +503,106 @@ export default function ModelsPage() {
         }}>
           <div onClick={e => e.stopPropagation()} style={{
             background: '#131313', border: '1px solid #252525', borderRadius: 16,
-            padding: 28, width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto',
+            padding: 28, width: '100%', maxWidth: 500, maxHeight: '90vh', overflowY: 'auto',
           }}>
 
-            {/* Creator form */}
+            {/* ── Creator form (add / edit) ── */}
             {(modal.type === 'add_creator' || modal.type === 'edit_creator') && (
               <>
                 <h2 style={{ color: '#eee', fontSize: 17, fontWeight: 700, margin: '0 0 20px' }}>
-                  {modal.type === 'add_creator' ? 'Add Creator' : `Edit ${(modal as { creator: Creator }).creator.name}`}
+                  {modal.type === 'add_creator' ? 'Add Model' : `Edit ${(modal as { creator: Creator }).creator.name}`}
                 </h2>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                  <FormInput label="Name" value={cf.name} onChange={v => setCreatorForm(f => ({ ...f, name: v }))} />
+                  <FormInput label="Name" value={cf.name} onChange={v => setCreatorForm(f => ({ ...f, name: v }))} placeholder="e.g. Sabrina" />
                   <FormSelect label="Status" value={cf.status} onChange={v => setCreatorForm(f => ({ ...f, status: v }))} options={[
                     { value: 'active', label: 'Active' },
                     { value: 'inactive', label: 'Inactive' },
                     { value: 'churned', label: 'Churned' },
                   ]} />
                   <FormSelect label="Deal Type" value={cf.type} onChange={v => setCreatorForm(f => ({ ...f, type: v }))} options={[
-                    { value: 'salary', label: 'Salary' },
-                    { value: 'revenue_share', label: 'Revenue Share' },
+                    { value: 'revenue_share', label: 'Revenue Share (%)' },
+                    { value: 'salary', label: 'Salary (fixed)' },
                   ]} />
                   {cf.type === 'salary' && (
-                    <FormInput label="Monthly Salary (£)" value={String(cf.salary_amount)} onChange={v => setCreatorForm(f => ({ ...f, salary_amount: v }))} type="number" placeholder="1050" />
+                    <>
+                      <FormSelect label="Pay Schedule" value={cf.salary_frequency} onChange={v => setCreatorForm(f => ({ ...f, salary_frequency: v }))} options={[
+                        { value: 'monthly', label: 'Monthly' },
+                        { value: 'weekly', label: 'Weekly (every Friday)' },
+                      ]} />
+                      <FormInput label={cf.salary_frequency === 'weekly' ? 'Weekly Amount ($)' : 'Monthly Amount ($)'} value={String(cf.salary_amount)} onChange={v => setCreatorForm(f => ({ ...f, salary_amount: v }))} type="number" placeholder="e.g. 1100" />
+                      {cf.salary_frequency === 'monthly' && (
+                        <FormInput label="Payment Day (day of month)" value={String(cf.salary_day)} onChange={v => setCreatorForm(f => ({ ...f, salary_day: v }))} type="number" placeholder="e.g. 15" />
+                      )}
+                    </>
                   )}
-                  <FormInput label="Infloww Name (matches CSV export)" value={cf.infloww_name} onChange={v => setCreatorForm(f => ({ ...f, infloww_name: v }))} placeholder="Exact name as it appears in Infloww" />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <label style={{ fontSize: 11, color: MUTED, fontWeight: 600, letterSpacing: 0.5, textTransform: 'uppercase' }}>Colour</label>
-                    <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                      <input type="color" value={cf.color} onChange={e => setCreatorForm(f => ({ ...f, color: e.target.value }))}
-                        style={{ width: 44, height: 36, borderRadius: 6, border: 'none', cursor: 'pointer', background: 'transparent', padding: 0 }} />
-                      <span style={{ color: '#444', fontSize: 12 }}>{cf.color}</span>
-                    </div>
-                  </div>
+                  <FormInput label="Infloww Name (for syncing revenue CSV)" value={cf.infloww_name} onChange={v => setCreatorForm(f => ({ ...f, infloww_name: v }))} placeholder="Exact name as it appears in Infloww" />
+                  <ColorPicker value={cf.color} onChange={v => setCreatorForm(f => ({ ...f, color: v }))} />
                   <FormInput label="Notes" value={cf.notes} onChange={v => setCreatorForm(f => ({ ...f, notes: v }))} />
                   <FormInput label="Start Date" value={cf.start_date} onChange={v => setCreatorForm(f => ({ ...f, start_date: v }))} type="date" />
                 </div>
+
+                {/* First account section — only on add */}
+                {modal.type === 'add_creator' && (
+                  <>
+                    <div style={{ borderTop: `1px solid ${BORDER}`, margin: '22px 0 18px' }} />
+                    <p style={{ color: '#444', fontSize: 12, margin: '0 0 14px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                      First Account <span style={{ color: '#333', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional — add more after saving)</span>
+                    </p>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                      <FormSelect label="Platform" value={cf.acct_platform} onChange={v => setCreatorForm(f => ({ ...f, acct_platform: v }))} options={
+                        ALL_PLATFORMS.map(p => ({ value: p, label: PLATFORM_META[p]?.label ?? p }))
+                      } />
+                      <FormInput label="Account Name / Persona" value={cf.acct_persona} onChange={v => setCreatorForm(f => ({ ...f, acct_persona: v }))} placeholder={cf.name || 'Display name on this account'} />
+                      <FormInput label="Login Email" value={cf.acct_email} onChange={v => setCreatorForm(f => ({ ...f, acct_email: v }))} type="email" placeholder="login@example.com" />
+                      <FormInput label="Password" value={cf.acct_password} onChange={v => setCreatorForm(f => ({ ...f, acct_password: v }))} type="password" />
+                      {isFanslyNew && (
+                        <p style={{ fontSize: 11, color: '#444', margin: 0 }}>
+                          Fansly token can be added later by editing the account slot.
+                        </p>
+                      )}
+                    </div>
+                  </>
+                )}
               </>
             )}
 
-            {/* Account form */}
+            {/* ── Account form (add / edit) ── */}
             {(modal.type === 'add_account' || modal.type === 'edit_account') && (
               <>
-                <h2 style={{ color: '#eee', fontSize: 17, fontWeight: 700, margin: '0 0 20px' }}>
+                <h2 style={{ color: '#eee', fontSize: 17, fontWeight: 700, margin: '0 0 6px' }}>
                   {modal.type === 'add_account'
                     ? `Add Account — ${(modal as { creator: Creator }).creator.name}`
-                    : `Edit — ${(modal as { account: Account }).account.persona_name ?? (modal as { creator: Creator }).creator.name}`}
+                    : `Edit Account — ${(modal as { account: Account }).account.persona_name ?? (modal as { creator: Creator }).creator.name}`}
                 </h2>
+                <p style={{ color: MUTED, fontSize: 12, margin: '0 0 20px' }}>
+                  {modal.type === 'edit_account'
+                    ? `Editing ${PLATFORM_META[(modal as { account: Account }).account.platform]?.label} slot`
+                    : 'Select which platform slot this account belongs to'}
+                </p>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                  {modal.type === 'add_account' && (
-                    <FormSelect label="Platform" value={af.platform} onChange={v => setAccountForm(f => ({ ...f, platform: v }))} options={
+                  {modal.type === 'add_account' ? (
+                    <FormSelect label="Platform Slot" value={af.platform} onChange={v => setAccountForm(f => ({ ...f, platform: v }))} options={
                       ALL_PLATFORMS
                         .filter(p => !(modal as { creator: Creator }).creator.accounts.find(a => a.platform === p))
                         .map(p => ({ value: p, label: PLATFORM_META[p]?.label ?? p }))
                     } />
-                  )}
-                  {modal.type === 'edit_account' && (
-                    <div style={{ padding: '8px 12px', background: CARD2, borderRadius: 8, border: `1px solid ${BORDER}`, display: 'inline-block' }}>
+                  ) : (
+                    <div style={{ padding: '8px 12px', background: CARD2, borderRadius: 8, border: `1px solid ${BORDER}` }}>
                       <PlatformBadge platform={(modal as { account: Account }).account.platform} />
                     </div>
                   )}
-                  <FormInput label="Persona / Display Name" value={af.persona_name} onChange={v => setAccountForm(f => ({ ...f, persona_name: v }))}
+                  <FormInput label="Account Name / Persona" value={af.persona_name} onChange={v => setAccountForm(f => ({ ...f, persona_name: v }))}
                     placeholder={modal.type === 'add_account' ? (modal as { creator: Creator }).creator.name : ''} />
                   <FormInput label="Username" value={af.username} onChange={v => setAccountForm(f => ({ ...f, username: v }))} placeholder="@username" />
                   <FormInput label="Login Email" value={af.email} onChange={v => setAccountForm(f => ({ ...f, email: v }))} type="email" placeholder="login@example.com" />
                   <FormInput label="Password" value={af.password} onChange={v => setAccountForm(f => ({ ...f, password: v }))} type="password"
                     placeholder={modal.type === 'edit_account' ? '(leave blank to keep existing)' : ''} />
-                  {isFansly && (
+                  {isFanslyAcct && (
                     <FormInput label="Fansly Token (optional)" value={af.fansly_token} onChange={v => setAccountForm(f => ({ ...f, fansly_token: v }))}
-                      placeholder={modal.type === 'edit_account' ? '(leave blank to keep existing)' : ''} />
+                      placeholder={modal.type === 'edit_account' ? '(leave blank to keep existing)' : 'Paste from browser DevTools'} />
                   )}
                   <FormInput
-                    label="Revenue Split % (e.g. 0.50 = 50%)"
+                    label="Revenue Split (e.g. 0.50 = 50%)"
                     value={String(af.split_percentage)}
                     onChange={v => setAccountForm(f => ({ ...f, split_percentage: v }))}
                     type="number"

@@ -14,12 +14,12 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const sb = getSupabase()
   const body = await req.json()
-  const { name, status = 'active', type = 'salary', salary_amount, infloww_name, photo_url, color = '#888888', notes, start_date } = body
+  const { name, status = 'active', type = 'salary', salary_amount, salary_frequency, salary_day, infloww_name, photo_url, color = '#888888', notes, start_date } = body
   if (!name) return Response.json({ error: 'name is required' }, { status: 400 })
 
   const { data, error } = await sb
     .from('creators')
-    .insert({ name, status, type, salary_amount: salary_amount || null, infloww_name: infloww_name || null, photo_url: photo_url || null, color, notes: notes || null, start_date: start_date || null, onboarding_triggered: false })
+    .insert({ name, status, type, salary_amount: salary_amount || null, salary_frequency: salary_frequency || null, salary_day: salary_day || null, infloww_name: infloww_name || null, photo_url: photo_url || null, color, notes: notes || null, start_date: start_date || null, onboarding_triggered: false })
     .select()
     .single()
 
