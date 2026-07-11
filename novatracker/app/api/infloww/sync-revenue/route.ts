@@ -1,16 +1,76 @@
 import { NextRequest } from 'next/server'
 import { getCreators, getTransactions, txTypeToField, centsToUSD, tsToDate } from '@/lib/infloww'
 import { getSupabase } from '@/lib/supabase'
-import { MODEL_NAMES } from '@/lib/models.config'
 
 export const runtime = 'nodejs'
 
-function matchModel(creatorName: string, userName: string, nickName: string): string | null {
-  const sources = [creatorName, userName, nickName].map(s => s?.toLowerCase() ?? '')
-  for (const model of MODEL_NAMES) {
-    const m = model.toLowerCase()
-    if (sources.some(s => s.includes(m))) return model
+interface ModelMatch {
+  model_name: string  // persona name used in revenue_daily
+  platform: string
+}
+
+// Build lookup maps from DB — checks accounts.infloww_name first, then creators.infloww_name
+async function buildMatchMaps() {
+  const sb = getSupabase()
+
+  // Account-level mappings (e.g. Arianabirch → { model_name: 'Ariana', platform: 'onlyfans_3rd' })
+  const { data: accts } = await sb
+    .from('accounts')
+    .select('infloww_name, persona_name, platform, creators(name)')
+    .not('infloww_name', 'is', null)
+
+  const acctMap = new Map<string, ModelMatch>()
+  for (const a of accts ?? []) {
+    if (!a.infloww_name) continue
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const creatorName = (a.creators as any)?.name ?? ''
+    acctMap.set(a.infloww_name.toLowerCase(), {
+      model_name: a.persona_name || creatorName,
+      platform: a.platform,
+    })
   }
+
+  // Creator-level mappings (infloww_name on the creator row → main account)
+  const { data: creatrs } = await sb
+    .from('creators')
+    .select('name, infloww_name')
+    .not('infloww_name', 'is', null)
+
+  const creatorMap = new Map<string, ModelMatch>()
+  for (const c of creatrs ?? []) {
+    if (!c.infloww_name) continue
+    creatorMap.set(c.infloww_name.toLowerCase(), {
+      model_name: c.name,
+      platform: 'onlyfans_1st',
+    })
+  }
+
+  return { acctMap, creatorMap }
+}
+
+function matchModel(
+  inflowwName: string, userName: string, nickName: string,
+  acctMap: Map<string, ModelMatch>, creatorMap: Map<string, ModelMatch>,
+): ModelMatch | null {
+  const sources = [inflowwName, userName, nickName].map(s => (s ?? '').toLowerCase())
+
+  // 1. Exact match on account-level infloww_name
+  for (const s of sources) {
+    const hit = acctMap.get(s)
+    if (hit) return hit
+  }
+
+  // 2. Exact match on creator-level infloww_name
+  for (const s of sources) {
+    const hit = creatorMap.get(s)
+    if (hit) return hit
+  }
+
+  // 3. Substring fallback — creator infloww_name contained in any source
+  for (const [key, match] of creatorMap) {
+    if (sources.some(s => s.includes(key))) return match
+  }
+
   return null
 }
 
@@ -32,9 +92,12 @@ export async function GET(request: NextRequest) {
 
   try {
     const sb = getSupabase()
-    const creators = await getCreators()
+    const [creators, { acctMap, creatorMap }] = await Promise.all([
+      getCreators(),
+      buildMatchMaps(),
+    ])
 
-    type DayKey = string // "model|date"
+    type DayKey = string // "model_name|platform|date"
     type DayBucket = {
       model_name: string
       date: string
@@ -55,21 +118,22 @@ export async function GET(request: NextRequest) {
     const skipped: string[] = []
 
     for (const creator of creators) {
-      const modelName = matchModel(creator.name, creator.userName, creator.nickName)
-      if (!modelName) { skipped.push(creator.name); continue }
+      const match = matchModel(creator.name, creator.userName, creator.nickName, acctMap, creatorMap)
+      if (!match) { skipped.push(creator.name); continue }
+      const { model_name: modelName, platform: modelPlatform } = match
       if (model && modelName !== model) continue
 
       const txns = await getTransactions(creator.id, startTime, endTime)
 
       for (const tx of txns) {
         const date = tsToDate(tx.createdTime)
-        const key  = `${modelName}|${date}`
+        const key  = `${modelName}|${modelPlatform}|${date}`
 
         if (!buckets.has(key)) {
           buckets.set(key, {
             model_name: modelName,
             date,
-            platform: 'onlyfans_1st',
+            platform: modelPlatform,
             subscription_gross: 0,
             tips_gross: 0,
             message_gross: 0,
@@ -105,13 +169,14 @@ export async function GET(request: NextRequest) {
       // Upsert can't work reliably here because the DB UNIQUE constraint uses the old column
       // names (date, model) rather than (date, model_name, platform), causing silent inserts
       // of duplicates instead of updates.
-      const dates  = [...new Set(rows.map(r => r.date))]
-      const models = [...new Set(rows.map(r => r.model_name))]
+      const dates     = [...new Set(rows.map(r => r.date))]
+      const models    = [...new Set(rows.map(r => r.model_name))]
+      const platforms = [...new Set(rows.map(r => r.platform))]
       const { error: delErr } = await sb.from('revenue_daily')
         .delete()
         .in('date', dates)
         .in('model_name', models)
-        .eq('platform', 'onlyfans_1st')
+        .in('platform', platforms)
       if (delErr) return Response.json({ error: delErr.message }, { status: 500 })
 
       const { error } = await sb.from('revenue_daily').insert(rows)
