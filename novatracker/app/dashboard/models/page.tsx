@@ -68,7 +68,7 @@ const EMPTY_CREATOR = {
 
 const EMPTY_ACCOUNT = {
   platform: 'onlyfans_1st', persona_name: '', split_percentage: '' as string | number,
-  username: '', email: '', password: '', fansly_token: '',
+  username: '', email: '', password: '', fansly_token: '', infloww_name: '',
 }
 
 function Avatar({ name, photoUrl, color, size = 44 }: { name: string; photoUrl?: string | null; color: string; size?: number }) {
@@ -248,6 +248,7 @@ export default function ModelsPage() {
       email: account.email ?? '',
       password: '',
       fansly_token: '',
+      infloww_name: (account as Account & { infloww_name?: string }).infloww_name ?? '',
     })
     setError(null)
     setModal({ type: 'edit_account', creator, account })
@@ -320,6 +321,7 @@ export default function ModelsPage() {
           email: accountForm.email.trim() || null,
           password: accountForm.password || null,
           fansly_token: accountForm.fansly_token || null,
+          infloww_name: accountForm.infloww_name.trim() || null,
         }
 
     const res  = await fetch('/api/accounts', { method: isEdit ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -601,6 +603,12 @@ export default function ModelsPage() {
                     <FormInput label="Fansly Token (optional)" value={af.fansly_token} onChange={v => setAccountForm(f => ({ ...f, fansly_token: v }))}
                       placeholder={modal.type === 'edit_account' ? '(leave blank to keep existing)' : 'Paste from browser DevTools'} />
                   )}
+                  <FormInput
+                    label="Infloww Name (if tracked separately in Infloww)"
+                    value={af.infloww_name}
+                    onChange={v => setAccountForm(f => ({ ...f, infloww_name: v }))}
+                    placeholder="e.g. Arianabirch"
+                  />
                   <FormInput
                     label="Revenue Split (e.g. 0.50 = 50%)"
                     value={String(af.split_percentage)}

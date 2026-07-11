@@ -37,13 +37,13 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const sb = getSupabase()
   const body = await req.json()
-  const { creator_id, platform, persona_name, split_percentage, username, email, password, fansly_token, active = true } = body
+  const { creator_id, platform, persona_name, split_percentage, username, email, password, fansly_token, infloww_name, active = true } = body
   if (!creator_id) return Response.json({ error: 'creator_id is required' }, { status: 400 })
   if (!platform)   return Response.json({ error: 'platform is required' }, { status: 400 })
 
   const { data, error } = await sb
     .from('accounts')
-    .upsert({ creator_id, platform, persona_name: persona_name || null, split_percentage: split_percentage ?? null, username: username || null, email: email || null, password: password || null, fansly_token: fansly_token || null, active }, { onConflict: 'creator_id,platform' })
+    .upsert({ creator_id, platform, persona_name: persona_name || null, split_percentage: split_percentage ?? null, username: username || null, email: email || null, password: password || null, fansly_token: fansly_token || null, infloww_name: infloww_name || null, active }, { onConflict: 'creator_id,platform' })
     .select()
     .single()
 
