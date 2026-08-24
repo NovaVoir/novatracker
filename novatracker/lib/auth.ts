@@ -1,14 +1,14 @@
 import { SignJWT, jwtVerify } from 'jose'
 
 const SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || 'novatracker-secret-key-2024-change-in-prod'
+  process.env.JWT_SECRET || 'novatracker-secret-key-2025-v2'
 )
 
 export async function signToken(payload: Record<string, unknown>) {
   return new SignJWT(payload)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
-    .setExpirationTime('7d')
+    .setExpirationTime('30d')
     .sign(SECRET)
 }
 

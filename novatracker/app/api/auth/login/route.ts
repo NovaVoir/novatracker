@@ -10,7 +10,8 @@ export async function POST(request: NextRequest) {
     { username: 'Danelle', password: 'danelle2024',     role: 'admin' },
     { username: 'Bev',     password: 'bev2024',         role: 'swaps' },
     { username: 'Neil',    password: 'neil2024',        role: 'swaps' },
-    { username: 'Andrea',  password: 'andrea2024',      role: 'chatter' },
+    { username: 'Andrea',  password: 'andrea2024',      role: 'manager' },
+    { username: 'Colleen', password: 'colleen2024',     role: 'marketing' },
   ]
 
   // Both username and password are case-insensitive
@@ -28,7 +29,7 @@ export async function POST(request: NextRequest) {
   const headers = new Headers(response.headers)
   headers.set(
     'Set-Cookie',
-    `${COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 60 * 60}`
+    `${COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 24 * 60 * 60}`
   )
 
   return new Response(JSON.stringify({ success: true }), {

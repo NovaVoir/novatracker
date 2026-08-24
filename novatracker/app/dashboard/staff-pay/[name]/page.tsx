@@ -31,6 +31,7 @@ interface DailyLog {
   total_commission: number
   bonus_pay: number
   pay: number
+  admin_locked?: boolean
 }
 
 interface WeekGroup {
@@ -134,16 +135,20 @@ export default function StaffDetailPage() {
     const res  = await fetch(`/api/staff-daily?name=${encodeURIComponent(name)}`)
     const json = await res.json()
     if (!json.error) {
-      setLogs(json)
-      // Auto-expand the most recent week
-      if (json.length > 0) {
-        const { year, week } = getISOWeek(json[0].log_date)
+      // Filter out admin-deleted tombstones (zeroed + locked records)
+      const visible = (json as DailyLog[]).filter(
+        l => !(l.admin_locked && Number(l.pay) === 0 && Number(l.revenue) === 0 && Number(l.hours) === 0)
+      )
+      setLogs(visible)
+      if (visible.length > 0) {
+        const { year, week } = getISOWeek(visible[0].log_date)
         setExpandedWeeks(new Set([`${year}-W${week}`]))
       }
     }
     setLoading(false)
   }
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [name])
 
   // ── Group by ISO week ────────────────────────────────────────────────────────
@@ -189,7 +194,13 @@ export default function StaffDetailPage() {
       }),
     })
     setSaving(false)
-    if (res.ok) { setEditId(null); load() }
+    if (res.ok) {
+      setEditId(null)
+      const freshRes  = await fetch(`/api/staff-daily?name=${encodeURIComponent(name)}`)
+      const freshLogs: DailyLog[] = await freshRes.json()
+      setLogs(freshLogs)
+      await autoSyncWeekly(freshLogs)
+    }
   }
 
   // ── Delete a log entry ───────────────────────────────────────────────────────
@@ -203,7 +214,10 @@ export default function StaffDetailPage() {
     setDeleting(log.id)
     await fetch(`/api/staff-daily?id=${log.id}`, { method: 'DELETE' })
     setDeleting(null)
-    load()
+    const freshRes  = await fetch(`/api/staff-daily?name=${encodeURIComponent(name)}`)
+    const freshLogs: DailyLog[] = await freshRes.json()
+    setLogs(freshLogs)
+    await autoSyncWeekly(freshLogs)
   }
 
   // ── Add a new entry to a week ────────────────────────────────────────────────
@@ -243,6 +257,33 @@ export default function StaffDetailPage() {
       load()
     }
     setTimeout(() => setSyncMsg(null), 5000)
+  }
+
+  // ── Auto-sync weekly pay from a fresh set of daily logs ─────────────────────
+  // Called after any edit/delete so the pay summary stays in sync immediately.
+  async function autoSyncWeekly(freshLogs: DailyLog[]) {
+    // Compute weekly totals from freshLogs directly (doesn't rely on state)
+    const weekTotals: Record<string, { year: number; week: number; total: number }> = {}
+    for (const log of freshLogs) {
+      const { year, week } = getISOWeek(log.log_date)
+      const key = `${year}-${week}`
+      if (!weekTotals[key]) weekTotals[key] = { year, week, total: 0 }
+      weekTotals[key].total += log.pay ?? 0
+    }
+    const existingRes = await fetch('/api/staff-pay')
+    const allRecords: ExistingWeeklyPay[] = await existingRes.json()
+    const myRecords = allRecords.filter(r => r.staff_name === name)
+    for (const record of myRecords) {
+      const key      = `${record.year}-${record.week_number}`
+      const newTotal = weekTotals[key]?.total ?? 0
+      if (Math.abs(record.total_pay - newTotal) > 0.001) {
+        await fetch('/api/staff-pay', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: record.id, total_pay: newTotal }),
+        })
+      }
+    }
   }
 
   // ── Sync daily logs → weekly pay ─────────────────────────────────────────────
@@ -523,7 +564,7 @@ export default function StaffDetailPage() {
                                 />
                               ) : (
                                 <span style={{ color: log.revenue ? '#fff' : MUTED }}>
-                                  {log.revenue ? fmtG(log.revenue) : '—'}
+                                  {log.revenue ? fmt(log.revenue) : '—'}
                                 </span>
                               )}
                             </td>

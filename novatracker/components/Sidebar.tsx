@@ -5,16 +5,18 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 
 const SECTION_COLORS: Record<string, string> = {
-  'Finance Hub':    '#22C55E',
-  'Management Hub': '#06B6D4',
-  'GG Swaps':       '#FF6B00',
-  'Paid GGs':       '#FF6B00',
-  'Paid Ads':       '#FF6B00',
-  'Internal Swaps': '#FF6B00',
-  'Tracking':       '#FF6B00',
-  'GG Selling':     '#EAB308',
-  'Admin':          '#A855F7',
-  'Data':           '#3B82F6',
+  'Finance Hub':       '#22C55E',
+  'Management Hub':    '#06B6D4',
+  'Marketing Hub':     '#C13584',
+  'Chatter Resources': '#EC4899',
+  'GG Swaps':          '#FF6B00',
+  'Paid GGs':          '#FF6B00',
+  'Paid Ads':          '#FF6B00',
+  'Internal Swaps':    '#FF6B00',
+  'Tracking':          '#FF6B00',
+  'GG Selling':        '#EAB308',
+  'Admin':             '#A855F7',
+  'Data':              '#3B82F6',
 }
 
 const navSections = [
@@ -32,11 +34,20 @@ const navSections = [
           </svg>
         ),
       },
+      {
+        href: '/dashboard/staff-overview',
+        label: 'My Overview',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18 20V10" /><path d="M12 20V4" /><path d="M6 20v-6" />
+          </svg>
+        ),
+      },
     ],
   },
   {
     heading: 'Admin',
-    allowedUsers: ['hamish', 'Archie', 'Danelle', 'Bev', 'Neil'],
+    allowedUsers: ['hamish', 'Archie', 'Danelle', 'Bev', 'Neil', 'Andrea'],
     items: [
       {
         href: '/dashboard/applications',
@@ -60,21 +71,11 @@ const navSections = [
           </svg>
         ),
       },
-      {
-        href: '/dashboard/model-credentials',
-        label: 'Model Credentials',
-        icon: (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-          </svg>
-        ),
-      },
     ],
   },
   {
     heading: 'Finance Hub',
-    allowedUsers: ['hamish', 'Archie', 'Danelle'],
+    allowedUsers: ['hamish', 'Archie', 'Danelle', 'Andrea'],
     items: [
       {
         href: '/dashboard/model-overview',
@@ -109,6 +110,16 @@ const navSections = [
         ),
       },
       {
+        href: '/dashboard/staff-profitability',
+        label: 'Staff Profitability',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22C55E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
+            <polyline points="16 7 22 7 22 13" />
+          </svg>
+        ),
+      },
+      {
         href: '/dashboard/salary-tracker',
         label: 'Salary Tracker',
         icon: (
@@ -137,14 +148,38 @@ const navSections = [
         ),
       },
       {
-        href: '/dashboard/model-management',
-        label: 'Model Management',
+        href: '/dashboard/onlyfans-onboarding',
+        label: 'OnlyFans Onboarding',
         icon: (
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
             <circle cx="9" cy="7" r="4" />
-            <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            <polyline points="16 11 18 13 22 9" />
+          </svg>
+        ),
+      },
+      {
+        href: '/dashboard/fansly-onboarding',
+        label: 'Fansly Onboarding',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <line x1="12" y1="8" x2="21" y2="8" />
+            <line x1="12" y1="12" x2="21" y2="12" />
+            <line x1="12" y1="16" x2="21" y2="16" />
+          </svg>
+        ),
+      },
+      {
+        href: '/dashboard/content-planner',
+        label: 'Weekly Content Planner',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
           </svg>
         ),
       },
@@ -164,6 +199,76 @@ const navSections = [
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M3 3h18v13H3z" /><path d="M8 21h8" /><path d="M12 17v4" />
             <path d="M7 8h10M7 12h6" />
+          </svg>
+        ),
+      },
+      {
+        href: '/dashboard/danelle-kpi',
+        label: 'Danelle KPI',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+        ),
+      },
+      {
+        href: '/dashboard/onlyfans-launch-hub',
+        label: 'OnlyFans Launch Hub',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+          </svg>
+        ),
+      },
+      {
+        href: '/dashboard/fansly-launch-hub',
+        label: 'Fansly Launch Hub',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+          </svg>
+        ),
+      },
+      {
+        href: '/dashboard/sub-tracking',
+        label: 'Sub Tracking',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
+            <polyline points="16 7 22 7 22 13" />
+          </svg>
+        ),
+      },
+    ],
+  },
+  {
+    heading: 'Marketing Hub',
+    allowedUsers: ['hamish', 'Archie', 'Danelle', 'Andrea', 'Colleen'],
+    items: [
+      {
+        href: '/dashboard/marketing-hub/account-tracking',
+        label: 'Account Tracking',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M3 9h18" />
+            <path d="M9 21V9" />
+          </svg>
+        ),
+      },
+    ],
+  },
+  {
+    heading: 'Chatter Resources',
+    items: [
+      {
+        href: '/dashboard/chatter-resources',
+        label: 'Client Info Doc',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+            <circle cx="12" cy="7" r="4" />
           </svg>
         ),
       },
@@ -398,20 +503,46 @@ export default function Sidebar() {
 
   useEffect(() => {
     fetch('/api/auth/me')
-      .then(r => r.json())
+      .then(r => {
+        if (r.status === 401) {
+          router.replace('/login')
+          return null
+        }
+        return r.json()
+      })
       .then(d => {
+        if (!d) return
         setUsername(d.user?.username ?? null)
         const userRole = d.user?.role ?? 'admin'
         setRole(userRole)
         if (userRole === 'swaps' && pathname === '/dashboard') {
           router.replace('/dashboard/gg-swaps')
         }
-        if (userRole === 'chatter' && !pathname.startsWith('/dashboard/chatter-performance')) {
+        if (userRole === 'manager') {
+          const MANAGER_ALLOWED = [
+            '/dashboard/chatter-resources',
+            '/dashboard/staff-pay',
+            '/dashboard/staff-profitability',
+            '/dashboard/fansly-onboarding',
+            '/dashboard/fansly-launch-hub',
+          ]
+          if (!MANAGER_ALLOWED.some(p => pathname.startsWith(p))) {
+            router.replace('/dashboard/staff-pay')
+          }
+        }
+        if (userRole === 'marketing' && !pathname.startsWith('/dashboard/marketing-hub/account-tracking')) {
+          router.replace('/dashboard/marketing-hub/account-tracking')
+        }
+        if (userRole === 'chatter' &&
+            !pathname.startsWith('/dashboard/chatter-performance') &&
+            !pathname.startsWith('/dashboard/fansly-onboarding') &&
+            !pathname.startsWith('/dashboard/chatter-resources')) {
           router.replace('/dashboard/chatter-performance')
         }
       })
       .catch(() => {})
-  }, [pathname, router])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname])
 
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' })
@@ -442,13 +573,31 @@ export default function Sidebar() {
           .map(section => ({
             ...section,
             items: role === 'chatter'
-              ? section.items.filter(item => item.href === '/dashboard/chatter-performance')
+              ? section.items.filter(item =>
+                  item.href === '/dashboard/chatter-performance' ||
+                  item.href === '/dashboard/message-stats' ||
+                  item.href === '/dashboard/staff-profitability' ||
+                  item.href === '/dashboard/fansly-onboarding' ||
+                  item.href === '/dashboard/chatter-resources'
+                )
               : role === 'swaps'
               ? section.items.filter(item =>
                   item.href === '/dashboard/gg-swaps' ||
                   item.href === '/dashboard/gg-swap-score' ||
                   item.href === '/dashboard/recruitment' ||
                   item.href === '/dashboard/gg-deals'
+                )
+              : role === 'marketing'
+              ? section.items.filter(item =>
+                  item.href === '/dashboard/marketing-hub/account-tracking'
+                )
+              : role === 'manager'
+              ? section.items.filter(item =>
+                  item.href === '/dashboard/chatter-resources' ||
+                  item.href === '/dashboard/staff-pay' ||
+                  item.href === '/dashboard/staff-profitability' ||
+                  item.href === '/dashboard/fansly-onboarding' ||
+                  item.href === '/dashboard/fansly-launch-hub'
                 )
               : section.items.filter(item => !(item as { adminOnly?: boolean }).adminOnly || role !== 'swaps'),
           }))
