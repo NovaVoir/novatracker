@@ -191,8 +191,8 @@ export default function StaffDetailPage() {
   }, [logs])
 
   // ── Summary stats ────────────────────────────────────────────────────────────
-  const isManager   = managerWeeks.length > 0 && logs.length === 0
-  const team        = logs.find(l => l.team)?.team ?? (managerWeeks.length > 0 ? 'Manager' : null)
+  const isManager   = managerWeeks.length > 0
+  const team        = isManager ? 'Manager' : (logs.find(l => l.team)?.team ?? null)
   const totalEarned = isManager
     ? managerWeeks.reduce((s, w) => s + (w.total_pay ?? 0), 0)
     : logs.reduce((s, l) => s + (l.pay ?? 0), 0)
