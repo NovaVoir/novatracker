@@ -52,6 +52,20 @@ interface ExistingWeeklyPay {
   crypto_address: string | null
 }
 
+interface ManagerWeekRecord {
+  id: string
+  year: number
+  week_number: number
+  week_label: string | null
+  total_pay: number
+  team_total_sales: number
+  team1_sales: number
+  team2_sales: number
+  team3_sales: number
+  paid: boolean
+  month_key: string | null
+}
+
 // ── ISO helpers ────────────────────────────────────────────────────────────────
 function getISOWeek(dateStr: string): { year: number; week: number } {
   const d = new Date(dateStr + 'T12:00:00Z')
@@ -105,6 +119,7 @@ export default function StaffDetailPage() {
   const name = decodeURIComponent(rawName)
 
   const [logs, setLogs]             = useState<DailyLog[]>([])
+  const [managerWeeks, setManagerWeeks] = useState<ManagerWeekRecord[]>([])
   const [loading, setLoading]       = useState(true)
   const [expandedWeeks, setExpandedWeeks] = useState<Set<string>>(new Set())
 
@@ -132,10 +147,12 @@ export default function StaffDetailPage() {
 
   async function load() {
     setLoading(true)
-    const res  = await fetch(`/api/staff-daily?name=${encodeURIComponent(name)}`)
-    const json = await res.json()
+    const [dailyRes, weeklyRes] = await Promise.all([
+      fetch(`/api/staff-daily?name=${encodeURIComponent(name)}`),
+      fetch('/api/staff-pay'),
+    ])
+    const json = await dailyRes.json()
     if (!json.error) {
-      // Filter out admin-deleted tombstones (zeroed + locked records)
       const visible = (json as DailyLog[]).filter(
         l => !(l.admin_locked && Number(l.pay) === 0 && Number(l.revenue) === 0 && Number(l.hours) === 0)
       )
@@ -145,6 +162,11 @@ export default function StaffDetailPage() {
         setExpandedWeeks(new Set([`${year}-W${week}`]))
       }
     }
+    const allWeekly = await weeklyRes.json()
+    const mgWeeks = (Array.isArray(allWeekly) ? allWeekly : [])
+      .filter((r: ExistingWeeklyPay & { team?: string }) => r.staff_name === name && r.team === 'Manager')
+      .sort((a: ManagerWeekRecord, b: ManagerWeekRecord) => b.year - a.year || b.week_number - a.week_number) as ManagerWeekRecord[]
+    setManagerWeeks(mgWeeks)
     setLoading(false)
   }
 
@@ -169,8 +191,11 @@ export default function StaffDetailPage() {
   }, [logs])
 
   // ── Summary stats ────────────────────────────────────────────────────────────
-  const totalEarned = logs.reduce((s, l) => s + (l.pay ?? 0), 0)
-  const team        = logs.find(l => l.team)?.team ?? null
+  const isManager   = managerWeeks.length > 0 && logs.length === 0
+  const team        = logs.find(l => l.team)?.team ?? (managerWeeks.length > 0 ? 'Manager' : null)
+  const totalEarned = isManager
+    ? managerWeeks.reduce((s, w) => s + (w.total_pay ?? 0), 0)
+    : logs.reduce((s, l) => s + (l.pay ?? 0), 0)
   const lastLog     = logs[0]?.log_date ?? null
 
   // ── Edit a log entry ─────────────────────────────────────────────────────────
@@ -378,9 +403,9 @@ export default function StaffDetailPage() {
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 {team && (
                   <span style={{
-                    background: team === 'Chatting' ? BLUE + '22' : PURPLE + '22',
-                    color: team === 'Chatting' ? BLUE : PURPLE,
-                    border: `1px solid ${team === 'Chatting' ? BLUE : PURPLE}44`,
+                    background: team === 'Chatting' ? BLUE + '22' : team === 'Manager' ? GREEN + '22' : PURPLE + '22',
+                    color: team === 'Chatting' ? BLUE : team === 'Manager' ? GREEN : PURPLE,
+                    border: `1px solid ${team === 'Chatting' ? BLUE : team === 'Manager' ? GREEN : PURPLE}44`,
                     borderRadius: 6, padding: '2px 10px', fontSize: 11, fontWeight: 600,
                   }}>{team}</span>
                 )}
@@ -431,11 +456,15 @@ export default function StaffDetailPage() {
 
         {/* Stats row */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, marginTop: 20 }}>
-          {[
+          {(isManager ? [
+            { label: 'Weeks submitted', value: String(managerWeeks.length), color: '#fff' },
+            { label: 'Unpaid weeks',    value: String(managerWeeks.filter(w => !w.paid).length), color: BLUE },
+            { label: 'Total Earned',    value: fmt(totalEarned), color: ORANGE },
+          ] : [
             { label: 'Total Entries',   value: String(logs.length),  color: '#fff'  },
             { label: 'Weeks on record', value: String(weeks.length), color: BLUE    },
             { label: 'Total Earned',    value: fmt(totalEarned),     color: ORANGE  },
-          ].map(s => (
+          ]).map(s => (
             <div key={s.label} style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 10, padding: '14px 18px' }}>
               <div style={{ color: MUTED, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 4 }}>{s.label}</div>
               <div style={{ color: s.color, fontSize: 20, fontWeight: 800 }}>{s.value}</div>
@@ -449,12 +478,77 @@ export default function StaffDetailPage() {
         <div style={{ textAlign: 'center', padding: 80, color: MUTED }}>Loading…</div>
       )}
 
-      {/* ── Empty state ── */}
-      {!loading && weeks.length === 0 && (
+      {/* ── Empty state (non-manager only) ── */}
+      {!loading && weeks.length === 0 && !isManager && (
         <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 14, padding: '60px 20px', textAlign: 'center' }}>
           <p style={{ fontSize: 32, margin: '0 0 12px' }}>📋</p>
           <p style={{ color: '#888', fontSize: 14, margin: '0 0 6px', fontWeight: 600 }}>No daily logs yet</p>
           <p style={{ color: MUTED, fontSize: 13, margin: 0 }}>Import a CSV from the Staff Pay → Import CSV tab, or have {name} log a shift via the Staff Portal.</p>
+        </div>
+      )}
+
+      {/* ── Manager Weekly Submissions ── */}
+      {!loading && isManager && (
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+            <div style={{ width: 3, height: 16, background: GREEN, borderRadius: 999 }} />
+            <span style={{ color: GREEN, fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.8 }}>Manager Weekly Submissions</span>
+          </div>
+          {managerWeeks.length === 0 ? (
+            <div style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 14, padding: '60px 20px', textAlign: 'center' }}>
+              <p style={{ color: MUTED, fontSize: 13, margin: 0 }}>No submissions yet — {name} submits weekly sales figures via the Staff Hub.</p>
+            </div>
+          ) : managerWeeks.map(w => (
+            <div key={w.id} style={{ background: CARD, border: '1px solid ' + BORDER, borderRadius: 14, marginBottom: 12, overflow: 'hidden' }}>
+              {/* Week header */}
+              <div style={{
+                padding: '14px 20px',
+                background: 'linear-gradient(90deg, rgba(34,197,94,0.08) 0%, transparent 100%)',
+                borderBottom: '1px solid ' + BORDER,
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                  <div style={{ width: 3, height: 20, background: GREEN, borderRadius: 999, flexShrink: 0 }} />
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ color: '#fff', fontSize: 14, fontWeight: 800 }}>Week {w.week_number}</span>
+                      <span style={{ color: MUTED, fontSize: 12 }}>{weekRangeLabel(w.year, w.week_number)}</span>
+                    </div>
+                    <div style={{ color: MUTED, fontSize: 11, marginTop: 2 }}>{w.month_key ?? ''}</div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
+                  <span style={{
+                    background: w.paid ? '#052e16' : '#1a1200',
+                    color: w.paid ? GREEN : '#f59e0b',
+                    border: `1px solid ${w.paid ? GREEN : '#f59e0b'}44`,
+                    borderRadius: 5, padding: '2px 10px', fontSize: 10, fontWeight: 700,
+                  }}>{w.paid ? 'PAID' : 'UNPAID'}</span>
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ color: MUTED, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8 }}>Week Pay</div>
+                    <div style={{ color: GREEN, fontSize: 22, fontWeight: 900, fontFamily: 'monospace' }}>{fmt(w.total_pay)}</div>
+                  </div>
+                </div>
+              </div>
+              {/* Sales breakdown */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 0 }}>
+                {[
+                  { label: 'Team 1 Sales', value: fmtG(w.team1_sales ?? 0) },
+                  { label: 'Team 2 Sales', value: fmtG(w.team2_sales ?? 0) },
+                  { label: 'Team 3 Sales', value: fmtG(w.team3_sales ?? 0) },
+                  { label: 'Total Sales',  value: fmtG(w.team_total_sales ?? 0) },
+                ].map((col, i, arr) => (
+                  <div key={col.label} style={{
+                    padding: '12px 20px',
+                    borderRight: i < arr.length - 1 ? '1px solid ' + BORDER : 'none',
+                  }}>
+                    <div style={{ color: MUTED, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 4 }}>{col.label}</div>
+                    <div style={{ color: '#fff', fontSize: 16, fontWeight: 700 }}>{col.value}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
