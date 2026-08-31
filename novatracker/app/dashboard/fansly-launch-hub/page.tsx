@@ -948,11 +948,12 @@ export default function FanslyLaunchHub() {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/fansly-launch-hub', { cache: 'no-store' })
+      const res = await fetch(`/api/fansly-launch-hub?t=${Date.now()}`, { cache: 'no-store' })
       if (!res.ok) throw new Error(await res.text())
       const d = await res.json()
       setModels(d.models ?? [])
       setAvailable(d.availableModels ?? [])
+      if (d._debug) console.warn('NIKI DEBUG', JSON.stringify(d._debug))
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Failed to load')
     } finally {
