@@ -95,6 +95,7 @@ export async function GET() {
     if (!revMap[r.model_name]) revMap[r.model_name] = {}
     revMap[r.model_name][r.date] = (revMap[r.model_name][r.date] ?? 0) + r.total_earnings_gross
   }
+  console.log('[launch-hub] revenue rows:', revenue?.length ?? 0, '| Niki revMap:', JSON.stringify(revMap['Niki'] ?? null))
 
   function sumRevenue(name: string, from: string, to: string): number {
     const byDate = revMap[name] ?? {}
