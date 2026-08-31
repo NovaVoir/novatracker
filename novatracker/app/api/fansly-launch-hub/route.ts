@@ -200,7 +200,8 @@ export async function GET() {
     return a.modelName.localeCompare(b.modelName)
   })
 
-  return Response.json({ models, availableModels, today })
+  const nikiDebug = { revMapKeys: Object.keys(revMap), nikiRevMap: revMap['Niki'] ?? null, nikiModel: models.find(m => m.modelName === 'Niki') ?? null }
+  return Response.json({ models, availableModels, today, _debug: nikiDebug })
 }
 
 export async function PATCH(req: NextRequest) {
