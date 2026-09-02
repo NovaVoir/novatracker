@@ -30,7 +30,7 @@ export const MODELS: ModelConfig[] = [
     deal: { type: 'split', ofMain: 0.50, of2nd: 0.50, fansly: 0.60 },
     accountSlots: 2,
     color: '#A855F7',
-    platforms: ['onlyfans_1st', 'fansly_1st'],
+    platforms: ['onlyfans_1st', 'fansly_1st', 'fansly_2nd'],
   },
   {
     name: 'Emily',
@@ -44,7 +44,7 @@ export const MODELS: ModelConfig[] = [
     deal: { type: 'salary', amount: 1050 },
     accountSlots: 2,
     color: '#FF6B00',
-    platforms: ['onlyfans_1st', 'fansly_1st'],
+    platforms: ['onlyfans_1st', 'fansly_1st', 'fansly_2nd', 'fansly_3rd'],
   },
   {
     name: 'Julia',
@@ -58,7 +58,7 @@ export const MODELS: ModelConfig[] = [
     deal: { type: 'salary', amount: 1500 },
     accountSlots: 1,
     color: '#84CC16',
-    platforms: ['onlyfans_1st'],
+    platforms: ['onlyfans_1st', 'fansly_2nd'],
   },
   {
     name: 'Mia',
@@ -189,3 +189,12 @@ export const ALL_PLATFORM_SLUGS: PlatformSlug[] = [
   'onlyfans_1st', 'onlyfans_2nd', 'onlyfans_3rd',
   'fansly_1st', 'fansly_2nd', 'fansly_3rd',
 ]
+
+// One-off monthly salary overrides — keyed by 'YYYY-MM', then model name → override amount
+export const SALARY_MONTHLY_OVERRIDES: Record<string, Record<string, number>> = {
+  '2026-07': { Mia: 0, Olivia: 700 },
+}
+
+export function getMonthSalary(primaryModel: string, monthKey: string, defaultAmount: number): number {
+  return SALARY_MONTHLY_OVERRIDES[monthKey]?.[primaryModel] ?? defaultAmount
+}
