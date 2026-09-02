@@ -83,7 +83,8 @@ export async function GET() {
       .select('model_name, date, total_earnings_gross')
       .in('platform', ['fansly_1st', 'fansly_2nd', 'fansly_3rd'])
       .gte('date', offsetDate(today, -180))
-      .order('date'),
+      .order('date')
+      .limit(5000),
   ])
 
   const fanslyCreators = (creators ?? []).filter(c =>
