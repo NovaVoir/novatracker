@@ -75,28 +75,33 @@ export async function GET() {
   const [
     { data: creators },
     { data: trackerRows },
-    { data: revenue },
   ] = await Promise.all([
     sb.from('creators').select('id, name, start_date, accounts(platform, active)').neq('status', 'archived'),
     sb.from('fansly_launch_tracker').select('*'),
-    sb.from('revenue_daily')
-      .select('model_name, date, total_earnings_gross')
-      .in('platform', ['fansly_1st', 'fansly_2nd', 'fansly_3rd'])
-      .gte('date', offsetDate(today, -180))
-      .order('date')
-      .limit(5000),
   ])
 
   const fanslyCreators = (creators ?? []).filter(c =>
     (c.accounts as { platform: string; active: boolean }[]).some(a => a.platform.startsWith('fansly'))
   )
 
+  // Paginate revenue to avoid 1000-row Supabase default limit
   const revMap: Record<string, Record<string, number>> = {}
-  for (const r of revenue ?? []) {
-    if (!revMap[r.model_name]) revMap[r.model_name] = {}
-    revMap[r.model_name][r.date] = (revMap[r.model_name][r.date] ?? 0) + r.total_earnings_gross
+  const dateFrom = offsetDate(today, -180)
+  for (let page = 0; ; page++) {
+    const { data: rows, error } = await sb
+      .from('revenue_daily')
+      .select('model_name, date, total_earnings_gross')
+      .in('platform', ['fansly_1st', 'fansly_2nd', 'fansly_3rd'])
+      .gte('date', dateFrom)
+      .order('date')
+      .range(page * 1000, page * 1000 + 999)
+    if (error || !rows || rows.length === 0) break
+    for (const r of rows) {
+      if (!revMap[r.model_name]) revMap[r.model_name] = {}
+      revMap[r.model_name][r.date] = (revMap[r.model_name][r.date] ?? 0) + r.total_earnings_gross
+    }
+    if (rows.length < 1000) break
   }
-  console.log('[launch-hub] revenue rows:', revenue?.length ?? 0, '| Niki revMap:', JSON.stringify(revMap['Niki'] ?? null))
 
   function sumRevenue(name: string, from: string, to: string): number {
     const byDate = revMap[name] ?? {}
