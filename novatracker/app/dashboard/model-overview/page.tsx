@@ -1,8 +1,7 @@
 'use client'
 
 import { useEffect, useState, useCallback } from 'react'
-import { useRefreshKey } from '@/contexts/RefreshContext'
-import { MODELS as MODEL_LIST, TOTAL_ACCOUNTS, MODEL_BY_NAME, MODEL_ACCOUNT_SLOTS } from '@/lib/models.config'
+import { MODELS as MODEL_LIST, TOTAL_ACCOUNTS, MODEL_BY_NAME, MODEL_ACCOUNT_SLOTS, getMonthSalary } from '@/lib/models.config'
 
 // ── Cost helpers (mirrors running-costs page) ──────────────────────────────────
 interface CostRow {
@@ -55,7 +54,7 @@ const MODEL_DEALS: Record<string, Deal> = Object.fromEntries(
   MODEL_LIST.map(m => [m.name, m.deal as Deal])
 )
 
-const PLATFORM_ORDER    = ['onlyfans_1st', 'onlyfans_2nd', 'fansly_1st'] as const
+const PLATFORM_ORDER    = ['onlyfans_1st', 'onlyfans_2nd', 'fansly_1st', 'fansly_2nd', 'fansly_3rd'] as const
 const SHARING_PLATFORMS = ['onlyfans_1st', 'fansly_1st'] as const
 type Platform = typeof PLATFORM_ORDER[number]
 
@@ -63,23 +62,31 @@ const PLATFORM_LABEL: Record<Platform, string> = {
   onlyfans_1st: 'OnlyFans 1st',
   onlyfans_2nd: 'OnlyFans 2nd',
   fansly_1st:   'Fansly 1st',
+  fansly_2nd:   'Fansly 2nd',
+  fansly_3rd:   'Fansly 3rd',
 }
 
 const PLATFORM_COLOR: Record<Platform, string> = {
   onlyfans_1st: '#00AFF0',
   onlyfans_2nd: '#9333EA',
   fansly_1st:   '#FF3EA5',
+  fansly_2nd:   '#e11d7a',
+  fansly_3rd:   '#9f1259',
 }
 
 const PLATFORM_ROW_BG: Record<Platform, string> = {
   onlyfans_1st: 'rgba(0,175,240,0.06)',
   onlyfans_2nd: 'rgba(147,51,234,0.06)',
   fansly_1st:   'rgba(255,62,165,0.06)',
+  fansly_2nd:   'rgba(225,29,122,0.06)',
+  fansly_3rd:   'rgba(159,18,89,0.06)',
 }
 const PLATFORM_BORDER_COLOR: Record<Platform, string> = {
   onlyfans_1st: 'rgba(0,175,240,0.35)',
   onlyfans_2nd: 'rgba(147,51,234,0.35)',
   fansly_1st:   'rgba(255,62,165,0.35)',
+  fansly_2nd:   'rgba(225,29,122,0.35)',
+  fansly_3rd:   'rgba(159,18,89,0.35)',
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -145,6 +152,17 @@ function Toggle({ options, value, onChange }: {
   )
 }
 
+// ── Dynamic model structure (derived from creators API) ───────────────────────
+interface DynModel {
+  name: string
+  parentModel?: string
+  accountLabel?: string
+  deal: Deal
+  accountSlots: number
+  color: string
+  platforms: string[]
+}
+
 // ── Account data passed into group section ─────────────────────────────────────
 interface AccountData {
   name: string
@@ -158,7 +176,7 @@ interface AccountData {
 
 // ── Model group section ────────────────────────────────────────────────────────
 function ModelGroupSection({
-  primaryName, accounts, useGross, showPredicted, dayOfMonth, daysInMonth, photoUrl, showFixedCosts,
+  primaryName, accounts, useGross, showPredicted, dayOfMonth, daysInMonth, photoUrl, showFixedCosts, modelByName, monthKey,
 }: {
   primaryName: string
   accounts: AccountData[]
@@ -168,6 +186,8 @@ function ModelGroupSection({
   daysInMonth: number
   photoUrl: string | null
   showFixedCosts: boolean
+  modelByName: Record<string, { accountLabel?: string }>
+  monthKey: string
 }) {
   const [expanded, setExpanded] = useState(true)
   const COLS = '200px 1fr 1fr 1fr 1fr 1fr 1fr 1fr'
@@ -185,7 +205,7 @@ function ModelGroupSection({
       return s + (acct.deal.type === 'salary' ? rev : rev * agencySplit(acct.deal, p))
     }, 0)
     const ggRev     = useGross ? acct.ggGrossRevenue : acct.ggGrossRevenue * NET
-    const salary    = acct.deal.type === 'salary' ? acct.deal.amount : 0
+    const salary    = acct.deal.type === 'salary' ? getMonthSalary(primaryName, monthKey, acct.deal.amount) : 0
     const dispAg    = (showPredicted ? project(plAg) : plAg) + ggRev
     const dispRev   = (showPredicted ? project(plRev) : plRev) + ggRev
     const acctRunning = showFixedCosts ? activePlats.reduce((s, p) => s + (acct.accountCosts[p]?.runningCost ?? 0), 0) : 0
@@ -232,7 +252,7 @@ function ModelGroupSection({
             <div key={acct.name} style={{ background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 8, padding: '3px 10px' }}>
               <span style={{ color: '#666', fontSize: 11, fontWeight: 600 }}>
                 {acct.name}
-                {MODEL_BY_NAME[acct.name]?.accountLabel ? ` · ${MODEL_BY_NAME[acct.name].accountLabel}` : ''}
+                {modelByName[acct.name]?.accountLabel ? ` · ${modelByName[acct.name].accountLabel}` : ''}
               </span>
             </div>
           ))}
@@ -270,7 +290,7 @@ function ModelGroupSection({
           if (activePlats.length === 0) return null
 
           const ggRev   = useGross ? acct.ggGrossRevenue : acct.ggGrossRevenue * NET
-          const salary  = acct.deal.type === 'salary' ? acct.deal.amount : 0
+          const salary  = acct.deal.type === 'salary' ? getMonthSalary(primaryName, monthKey, acct.deal.amount) : 0
           const perPlat = activePlats.map(p => {
             const revenue   = getVal(acct.platforms, p, useGross)
             const agencyPct = agencySplit(acct.deal, p)
@@ -305,9 +325,9 @@ function ModelGroupSection({
               <div style={{ padding: '10px 24px', background: '#111', borderBottom: `1px solid ${BORDER}`, display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{ width: 3, height: 16, borderRadius: 999, background: '#333' }} />
                 <span style={{ color: '#fff', fontSize: 13, fontWeight: 800 }}>{acct.name}</span>
-                {MODEL_BY_NAME[acct.name]?.accountLabel && (
+                {modelByName[acct.name]?.accountLabel && (
                   <span style={{ background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 6, color: '#555', fontSize: 10, fontWeight: 600, padding: '2px 7px' }}>
-                    {MODEL_BY_NAME[acct.name].accountLabel}
+                    {modelByName[acct.name].accountLabel}
                   </span>
                 )}
                 {acct.deal.type === 'salary' && acct.deal.amount > 0 && (
@@ -747,13 +767,13 @@ function ModelCard({
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 export default function ModelOverviewPage() {
-  const refreshKey     = useRefreshKey()
   const [data, setData]               = useState<Record<string, Record<string, { gross: number }>>>({})
   const [lastMonthData, setLastMonthData] = useState<Record<string, Record<string, { gross: number }>>>({})
   const [costs, setCosts]             = useState<CostRow[]>([])
   const [photos, setPhotos]           = useState<Record<string, string | null>>({}) // model name → photo_url
   const [staffPay, setStaffPay]       = useState<{ month_key: string | null; total_pay: number }[]>([])
   const [ggDeals, setGgDeals]         = useState<GGDeal[]>([])
+  const [creators, setCreators]       = useState<any[]>([])
   const [dayOfMonth, setDayOfMonth]   = useState(1)
   const [daysInMonth, setDaysInMonth] = useState(30)
   const [lastMonthDays, setLastMonthDays] = useState(30)
@@ -773,13 +793,14 @@ export default function ModelOverviewPage() {
   }, [])
 
   const loadData = useCallback(async () => {
-    const [revJson, lastMonthRevJson, costsJson, modelsJson, staffJson, ggJson] = await Promise.all([
+    const [revJson, lastMonthRevJson, costsJson, modelsJson, staffJson, ggJson, creatorsJson] = await Promise.all([
       fetch('/api/model-revenue').then(r => r.json()),
       fetch('/api/model-revenue?period=last_month').then(r => r.json()),
       fetch('/api/running-costs').then(r => r.json()),
       fetch('/api/models').then(r => r.json()),
       fetch('/api/staff-pay').then(r => r.json()),
       fetch('/api/gg-selling').then(r => r.json()),
+      fetch('/api/creators?include_archived=true').then(r => r.json()),
     ])
     setData(revJson.data ?? {})
     setDayOfMonth(revJson.dayOfMonth ?? 1)
@@ -789,16 +810,21 @@ export default function ModelOverviewPage() {
     setCosts(Array.isArray(costsJson) ? costsJson : [])
     setStaffPay(Array.isArray(staffJson) ? staffJson : [])
     setGgDeals(Array.isArray(ggJson.deals) ? ggJson.deals : [])
-    // Build name → photo_url map
+    const allCreators = creatorsJson.creators ?? []
+    setCreators(allCreators)
+    // Build name → photo_url map (legacy models table + creators table)
     const photoMap: Record<string, string | null> = {}
     for (const m of (modelsJson.models ?? [])) {
       photoMap[m.name] = m.photo_url ?? null
+    }
+    for (const c of allCreators) {
+      if (c.photo_url) photoMap[c.name] = c.photo_url
     }
     setPhotos(photoMap)
     setLoading(false)
   }, [])
 
-  useEffect(() => { loadData() }, [loadData, refreshKey])
+  useEffect(() => { loadData() }, [loadData])
 
   // ── Derived display values based on viewMode ─────────────────────────────────
   const showPredicted   = viewMode === 'predicted'
@@ -829,7 +855,61 @@ export default function ModelOverviewPage() {
     return activeDayOfMonth > 0 ? (v / activeDayOfMonth) * activeDaysInMonth : 0
   }
 
-  const models = Object.keys(MODEL_DEALS)
+  // ── Dynamic model list — derived from creators API ───────────────────────────
+  // Show a creator if: active, OR archived but dropped within the current view period
+  const periodStart = isLastMonth ? lmStartStr : thisMonthStart
+  const activeCreators = creators.filter(c => {
+    if (c.status === 'active') return true
+    if (c.status === 'archived' && c.dropped_date) return c.dropped_date >= periodStart
+    return false
+  })
+  const activeCreatorNames = new Set(activeCreators.map((c: any) => c.name))
+  const configModelNames = new Set(MODEL_LIST.map(m => m.name))
+  const validPlatformSlugs = new Set(['onlyfans_1st','onlyfans_2nd','onlyfans_3rd','fansly_1st','fansly_2nd','fansly_3rd'])
+
+  // Build dynamic deal map: config models filtered to active + new DB-only creators
+  const dynamicModelDeals: Record<string, Deal> = {}
+  if (creators.length > 0) {
+    for (const m of MODEL_LIST) {
+      if (activeCreatorNames.has(m.name)) dynamicModelDeals[m.name] = m.deal as Deal
+    }
+    for (const c of activeCreators) {
+      if (configModelNames.has(c.name)) continue
+      const primaryAcct = (c.accounts ?? []).find((a: any) => a.platform?.endsWith('_1st'))
+      const split = primaryAcct?.split_percentage ?? 0.5
+      dynamicModelDeals[c.name] = c.type === 'salary'
+        ? { type: 'salary', amount: c.salary_amount ?? 0 }
+        : { type: 'split', ofMain: split, of2nd: split, fansly: split }
+    }
+  } else {
+    // Before creators load, fall back to full config list
+    for (const m of MODEL_LIST) dynamicModelDeals[m.name] = m.deal as Deal
+  }
+
+  // Build dynamic model list for grouped sections
+  const dynamicModelList: DynModel[] = []
+  if (creators.length > 0) {
+    for (const m of MODEL_LIST) {
+      if (activeCreatorNames.has(m.name)) {
+        dynamicModelList.push({ name: m.name, parentModel: m.parentModel, accountLabel: m.accountLabel, deal: m.deal as Deal, accountSlots: m.accountSlots, color: m.color, platforms: m.platforms as string[] })
+      }
+    }
+    for (const c of activeCreators) {
+      if (configModelNames.has(c.name)) continue
+      const platforms = (c.accounts ?? []).filter((a: any) => validPlatformSlugs.has(a.platform)).map((a: any) => a.platform as string)
+      dynamicModelList.push({ name: c.name, deal: dynamicModelDeals[c.name], accountSlots: (c.accounts?.length) || 1, color: c.color || '#888888', platforms })
+    }
+  } else {
+    for (const m of MODEL_LIST) {
+      dynamicModelList.push({ name: m.name, parentModel: m.parentModel, accountLabel: m.accountLabel, deal: m.deal as Deal, accountSlots: m.accountSlots, color: m.color, platforms: m.platforms as string[] })
+    }
+  }
+
+  const dynamicModelByName: Record<string, DynModel> = Object.fromEntries(dynamicModelList.map(m => [m.name, m]))
+  const dynamicModelAccountSlots: Record<string, number> = Object.fromEntries(dynamicModelList.map(m => [m.name, m.accountSlots]))
+  const dynamicTotalAccounts = Math.max(dynamicModelList.reduce((s, m) => s + m.accountSlots, 0), 1)
+
+  const models = Object.keys(dynamicModelDeals)
 
   // ── Running cost calculations ──────────────────────────────────────────────
 
@@ -842,14 +922,14 @@ export default function ModelOverviewPage() {
   })
   const generalMonthly = activeCosts.filter(c => c.cost_type === 'general').reduce((s, c) => s + toMonthly(c.amount, c.frequency), 0)
 
-  // Divide costs across all 23 account slots (defined in models.config.ts)
-  const generalPerAccount = generalMonthly / TOTAL_ACCOUNTS
+  // Divide costs across all active account slots (dynamic count)
+  const generalPerAccount = generalMonthly / dynamicTotalAccounts
 
   // Staff costs for the active month (current or last)
   const totalStaffMonthly = staffPay
     .filter(r => r.month_key === activeStaffKey)
     .reduce((s, r) => s + (r.total_pay ?? 0), 0)
-  const staffPerAccount = totalStaffMonthly / TOTAL_ACCOUNTS
+  const staffPerAccount = totalStaffMonthly / dynamicTotalAccounts
 
   // GG Selling — filtered to active period
   const ggGrossByModel: Record<string, number> = {}
@@ -867,7 +947,7 @@ export default function ModelOverviewPage() {
 
   // Total overhead per model = (general + staff cost per slot) × this model's slots + model-specific costs
   function runningCostForModel(model: string): number {
-    const slots = MODEL_ACCOUNT_SLOTS[model] ?? 0
+    const slots = dynamicModelAccountSlots[model] ?? 0
     return ((generalPerAccount + staffPerAccount) * slots) + modelSpecificCost(model)
   }
 
@@ -875,7 +955,7 @@ export default function ModelOverviewPage() {
   // onlyfans_2nd and other non-primary platforms get zero costs (outsourced / no overhead).
   function accountCostMap(model: string): Record<string, { runningCost: number; staffCost: number; extraCost: number }> {
     const platforms  = activeData[model] ?? {}
-    const modelCfg   = MODEL_BY_NAME[model]
+    const modelCfg   = dynamicModelByName[model]
     const numSharing = modelCfg ? modelCfg.platforms.filter(p => (SHARING_PLATFORMS as readonly string[]).includes(p)).length : 1
     const modelCosts = activeCosts.filter(c => c.cost_type === 'model' && c.model_name === model)
     const result: Record<string, { runningCost: number; staffCost: number; extraCost: number }> = {}
@@ -906,7 +986,7 @@ export default function ModelOverviewPage() {
   // ── Grand totals ──────────────────────────────────────────────────────────
   let grandRevenue = 0, grandAgency = 0, grandProfit = 0
   for (const model of models) {
-    const deal      = MODEL_DEALS[model]
+    const deal      = dynamicModelDeals[model]
     const platforms = activeData[model] ?? {}
     const active    = PLATFORM_ORDER.filter(p => p in platforms)
     const totalRev  = active.reduce((s, p) => s + getVal(platforms, p, useGross), 0)
@@ -916,7 +996,7 @@ export default function ModelOverviewPage() {
     }, 0)
     const ggGross = ggGrossByModel[model] ?? 0
     const ggRev   = useGross ? ggGross : ggGross * NET
-    const salary = deal.type === 'salary' ? deal.amount : 0
+    const salary = deal.type === 'salary' ? getMonthSalary(model, activeStaffKey, deal.amount) : 0
     // GG is 100% agency, not projected (already-closed deals)
     const rev    = (showPredicted ? project(totalRev)  : totalRev)  + ggRev
     const agRev  = (showPredicted ? project(agencyRev) : agencyRev) + ggRev
@@ -1048,7 +1128,7 @@ export default function ModelOverviewPage() {
               </thead>
               <tbody>
                 {models.map((model) => {
-                  const deal      = MODEL_DEALS[model]
+                  const deal      = dynamicModelDeals[model]
                   const platforms = activeData[model] ?? {}
                   const active    = PLATFORM_ORDER.filter(p => p in platforms)
                   if (active.length === 0) return null
@@ -1060,7 +1140,7 @@ export default function ModelOverviewPage() {
                   }, 0)
                   const ggGross    = ggGrossByModel[model] ?? 0
                   const ggRev      = useGross ? ggGross : ggGross * NET
-                  const salary     = deal.type === 'salary' ? deal.amount : 0
+                  const salary     = deal.type === 'salary' ? getMonthSalary(model, activeStaffKey, deal.amount) : 0
                   const mCost      = runningCostForModel(model)
                   const displayRev = (showPredicted ? project(totalRev)  : totalRev)  + ggRev
                   const displayAg  = (showPredicted ? project(agencyRev) : agencyRev) + ggRev
@@ -1170,28 +1250,28 @@ export default function ModelOverviewPage() {
             </div>
           </div>
 
-          {MODEL_LIST.filter(m => !m.parentModel).map(primary => {
-            const groupAccounts = MODEL_LIST.filter(m => m.name === primary.name || m.parentModel === primary.name)
+          {dynamicModelList.filter(m => !m.parentModel).map(primary => {
+            const groupAccounts = dynamicModelList.filter(m => m.name === primary.name || m.parentModel === primary.name)
 
             // Platforms exclusively owned by child accounts (not in primary's config)
-            const primaryCfgPlats = new Set(MODEL_BY_NAME[primary.name]?.platforms ?? [])
+            const primaryCfgPlats = new Set(dynamicModelByName[primary.name]?.platforms ?? [])
             const childExclusivePlats = new Set(
               groupAccounts
                 .filter(a => a.parentModel === primary.name)
-                .flatMap(a => MODEL_BY_NAME[a.name]?.platforms ?? [])
-                .filter(p => !primaryCfgPlats.has(p as never))
+                .flatMap(a => dynamicModelByName[a.name]?.platforms ?? [])
+                .filter(p => !primaryCfgPlats.has(p))
             )
 
             const accountData: AccountData[] = groupAccounts.map(m => {
               const ownRevData     = activeData[m.name] ?? {}
-              const parentCfgPlats = m.parentModel ? new Set(MODEL_BY_NAME[m.parentModel]?.platforms ?? []) : new Set<string>()
+              const parentCfgPlats = m.parentModel ? new Set(dynamicModelByName[m.parentModel]?.platforms ?? []) : new Set<string>()
               const parentRevData  = m.parentModel ? (activeData[m.parentModel] ?? {}) : {}
-              const configPlats    = MODEL_BY_NAME[m.name]?.platforms ?? []
+              const configPlats    = dynamicModelByName[m.name]?.platforms ?? []
 
               const platforms: Record<string, { gross: number }> = {}
-              for (const p of configPlats as string[]) {
+              for (const p of configPlats) {
                 // Primary: skip platforms exclusively owned by a child account
-                if (!m.parentModel && childExclusivePlats.has(p as never)) continue
+                if (!m.parentModel && childExclusivePlats.has(p)) continue
                 if (p in ownRevData) {
                   platforms[p] = ownRevData[p]
                 } else if (m.parentModel && !parentCfgPlats.has(p) && p in parentRevData) {
@@ -1202,7 +1282,7 @@ export default function ModelOverviewPage() {
 
               return {
                 name: m.name,
-                deal: MODEL_DEALS[m.name],
+                deal: dynamicModelDeals[m.name],
                 platforms,
                 runningCost: runningCostForModel(m.name),
                 ggGrossRevenue: ggGrossByModel[m.name] ?? 0,
@@ -1221,6 +1301,8 @@ export default function ModelOverviewPage() {
                 daysInMonth={activeDaysInMonth}
                 photoUrl={photos[primary.name] ?? null}
                 showFixedCosts={showFixedCosts}
+                modelByName={dynamicModelByName}
+                monthKey={activeStaffKey}
               />
             )
           })}
