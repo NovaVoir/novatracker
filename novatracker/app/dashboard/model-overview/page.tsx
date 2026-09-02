@@ -856,11 +856,12 @@ export default function ModelOverviewPage() {
   }
 
   // ── Dynamic model list — derived from creators API ───────────────────────────
-  // Show a creator if: active, OR archived but dropped within the current view period
+  // Show a creator if: active, OR archived but dropped on/after the period end (active the whole period)
   const periodStart = isLastMonth ? lmStartStr : thisMonthStart
+  const periodEnd   = isLastMonth ? lmEndStr   : thisMonthEnd
   const activeCreators = creators.filter(c => {
     if (c.status === 'active') return true
-    if (c.status === 'archived' && c.dropped_date) return c.dropped_date >= periodStart
+    if (c.status === 'archived' && c.dropped_date) return c.dropped_date >= periodEnd
     return false
   })
   const activeCreatorNames = new Set(activeCreators.map((c: any) => c.name))
