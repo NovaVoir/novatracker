@@ -523,7 +523,7 @@ function ModelRow({
                 Drop
               </button>
             )}
-            {!isSetup && !shouldCut && model.month1Decision !== 'cut' && (
+            {!shouldCut && model.month1Decision !== 'cut' && (
               <button
                 onClick={e => { e.stopPropagation(); onDrop(model.id) }}
                 style={{
