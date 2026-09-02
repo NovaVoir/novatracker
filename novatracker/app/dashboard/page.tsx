@@ -58,9 +58,10 @@ const fmt = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`
 const fmtDec = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
 export default function RevenueDashboard() {
+
   const [period, setPeriod] = useState<Period>('month')
   const [model, setModel] = useState<ModelName | 'all'>('all')
-  const [platforms, setPlatforms] = useState<string[]>(['onlyfans_1st', 'onlyfans_2nd', 'fansly_1st'])
+  const [platforms, setPlatforms] = useState<string[]>(['onlyfans_1st', 'onlyfans_2nd', 'onlyfans_3rd', 'fansly_1st', 'fansly_2nd', 'fansly_3rd'])
   const [isNet, setIsNet] = useState(false)
   const [data, setData] = useState<ApiResponse | null>(null)
   const [yesterdayData, setYesterdayData] = useState<RevenueRow[]>([])
@@ -74,6 +75,7 @@ export default function RevenueDashboard() {
   const [showGG, setShowGG] = useState(false)
   const [ggDeals, setGgDeals] = useState<GGDeal[]>([])
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'done' | 'error'>('idle')
+  const [syncErrMsg, setSyncErrMsg] = useState<string>('')
   const [lastSynced, setLastSynced] = useState<Date | null>(null)
   const [syncLabel, setSyncLabel] = useState<string>('')
   const [fanslySyncStatus, setFanslySyncStatus] = useState<'idle' | 'syncing' | 'done' | 'error'>('idle')
@@ -105,7 +107,8 @@ export default function RevenueDashboard() {
       fetch(`/api/revenue?period=month&${base}`),
       fetch(`/api/revenue?period=last_month&${base}`),
     ])
-    if (!res.ok) { setError('Failed to load data.'); setLoading(false); return }
+    if (res.status === 401) { window.location.href = '/login'; return }
+    if (!res.ok) { setError('Failed to load data. Try refreshing the page.'); setLoading(false); return }
     const json = await res.json() as ApiResponse
     setData(json)
     if (yesterdayRes.ok) setYesterdayData((await yesterdayRes.json() as ApiResponse).rows)
@@ -144,20 +147,37 @@ export default function RevenueDashboard() {
       setOfProgress(Math.round(pct))
     }, 800)
     try {
-      const res  = await fetch('/api/infloww/sync-revenue?days=5')
-      const json = await res.json()
+      const res  = await fetch('/api/infloww/sync-revenue?days=5', { redirect: 'manual' })
       clearInterval(ticker)
+      if (res.type === 'opaqueredirect' || res.status === 307 || res.status === 308) {
+        throw new Error('Session expired — please refresh the page')
+      }
+      if (res.status === 401) { window.location.href = '/login'; return }
+      if (!res.ok) {
+        const text = await res.text().catch(() => '')
+        throw new Error(`HTTP ${res.status}: ${text.slice(0, 120)}`)
+      }
+      const ct = res.headers.get('content-type') ?? ''
+      if (!ct.includes('json')) {
+        const text = await res.text().catch(() => '')
+        throw new Error(`Expected JSON, got: ${text.slice(0, 80)}`)
+      }
+      const json = await res.json()
       if (json.error) throw new Error(json.error)
       const now = new Date()
       localStorage.setItem('infloww_last_revenue_sync', now.toISOString())
       setLastSynced(now)
       setOfProgress(100)
       setSyncStatus('done')
+      setSyncErrMsg('')
       await fetchData()
       setTimeout(() => { setSyncStatus('idle'); setOfProgress(0) }, 3000)
-    } catch {
+    } catch (err) {
       clearInterval(ticker)
       setOfProgress(0)
+      const msg = String(err).replace('Error: ', '')
+      console.error('[syncRevenue] failed:', msg)
+      setSyncErrMsg(msg)
       setSyncStatus('error')
       setTimeout(() => setSyncStatus('idle'), 4000)
     }
@@ -234,7 +254,7 @@ export default function RevenueDashboard() {
   useEffect(() => {
     if (dashTab !== 'creator_reports') return
     setCrLoading(true)
-    fetch(`/api/revenue?from=${crFrom}&to=${crTo}&model=all&platforms=onlyfans_1st,onlyfans_2nd,fansly_1st`)
+    fetch(`/api/revenue?from=${crFrom}&to=${crTo}&model=all&platforms=onlyfans_1st,onlyfans_2nd,onlyfans_3rd,fansly_1st,fansly_2nd,fansly_3rd`)
       .then(r => r.json())
       .then(d => { setCrRows(d.rows ?? []); setCrLoading(false) })
       .catch(() => setCrLoading(false))
@@ -366,7 +386,7 @@ export default function RevenueDashboard() {
   } else {
     const byPlatform: Record<string, number> = {}
     rows.forEach(r => { byPlatform[r.platform] = (byPlatform[r.platform] ?? 0) + r.total_earnings_gross * apply })
-    const platLabel = (p: string) => p === 'onlyfans_1st' ? 'OnlyFans' : p === 'onlyfans_2nd' ? 'OnlyFans (Will)' : p === 'fansly_1st' ? 'Fansly' : p
+    const platLabel = (p: string) => p === 'onlyfans_1st' ? 'OnlyFans' : p === 'onlyfans_2nd' ? 'OnlyFans (2nd)' : p === 'onlyfans_3rd' ? 'OnlyFans (3rd)' : p === 'fansly_1st' ? 'Fansly' : p === 'fansly_2nd' ? 'Fansly (2nd)' : p === 'fansly_3rd' ? 'Fansly (3rd)' : p
     const entries = Object.entries(byPlatform).sort((a, b) => b[1] - a[1])
     donutLabels = entries.map(([p]) => platLabel(p))
     donutValues = entries.map(([, v]) => v)
@@ -590,8 +610,11 @@ export default function RevenueDashboard() {
         <div style={{ display: 'flex', gap: 6 }}>
           {[
             { id: 'onlyfans_1st', label: 'OnlyFans',       logo: '/onlyfans-logo.png' },
-            { id: 'onlyfans_2nd', label: 'OnlyFans (Will)', logo: '/onlyfans-logo.png' },
-            { id: 'fansly_1st',   label: 'Fansly',          logo: '/fansly-logo.png'  },
+            { id: 'onlyfans_2nd', label: 'OnlyFans (2nd)', logo: '/onlyfans-logo.png' },
+            { id: 'onlyfans_3rd', label: 'OnlyFans (3rd)', logo: '/onlyfans-logo.png' },
+            { id: 'fansly_1st',   label: 'Fansly',         logo: '/fansly-logo.png'  },
+            { id: 'fansly_2nd',   label: 'Fansly (2nd)',   logo: '/fansly-logo.png'  },
+            { id: 'fansly_3rd',   label: 'Fansly (3rd)',   logo: '/fansly-logo.png'  },
           ].map(pl => (
             <button key={pl.id} onClick={() => togglePlatform(pl.id)} style={{
               padding: '6px 14px', borderRadius: 999, border: `1px solid ${platforms.includes(pl.id) ? '#FF6B00' : '#333'}`,
@@ -659,12 +682,15 @@ export default function RevenueDashboard() {
                 {syncStatus === 'syncing'
                   ? `Updating… ${ofProgress}%`
                   : syncStatus === 'done' ? '✓ Updated'
-                  : syncStatus === 'error' ? '✕ Failed'
+                  : syncStatus === 'error' ? (syncErrMsg ? `✕ ${syncErrMsg.slice(0, 40)}` : '✕ Failed')
                   : 'Update OnlyFans'}
               </span>
             </button>
             {lastSynced && syncStatus === 'idle' && (
               <div style={{ fontSize: 10, color: '#444', textAlign: 'center', marginTop: 2 }}>{syncLabel}</div>
+            )}
+            {syncErrMsg && syncStatus === 'idle' && (
+              <div style={{ fontSize: 10, color: '#ef4444', textAlign: 'center', marginTop: 2, maxWidth: 200, wordBreak: 'break-word' }}>{syncErrMsg}</div>
             )}
           </div>
 
@@ -811,7 +837,10 @@ export default function RevenueDashboard() {
             {[
               { label: 'OnlyFans', color: '#00AFF0' },
               { label: 'Fansly', color: '#FF3EA5' },
-              { label: 'OnlyFans (Will)', color: '#9333EA' },
+              { label: 'OnlyFans (2nd)', color: '#9333EA' },
+              { label: 'OnlyFans (3rd)', color: '#F97316' },
+              { label: 'Fansly (2nd)', color: '#e11d7a' },
+              { label: 'Fansly (3rd)', color: '#9f1259' },
             ].map(({ label, color }) => (
               <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <div style={{ width: 12, height: 12, borderRadius: 3, background: color }} />
@@ -838,15 +867,21 @@ export default function RevenueDashboard() {
                   return `${day}/${m}`
                 }),
                 datasets: [
-                  { label: 'OnlyFans', data: sum('onlyfans_1st'), backgroundColor: '#00AFF0', stack: 'combined', borderRadius: 0 },
-                  { label: 'Fansly',   data: sum('fansly_1st'),   backgroundColor: '#FF3EA5', stack: 'combined', borderRadius: 0 },
-                  { label: 'OnlyFans (Will)', data: sum('onlyfans_2nd'), backgroundColor: '#9333EA', stack: 'combined', borderRadius: 0 },
+                  { label: 'OnlyFans',       data: sum('onlyfans_1st'), backgroundColor: '#00AFF0', stack: 'combined', borderRadius: 0 },
+                  { label: 'Fansly',         data: sum('fansly_1st'),   backgroundColor: '#FF3EA5', stack: 'combined', borderRadius: 0 },
+                  { label: 'OnlyFans (2nd)', data: sum('onlyfans_2nd'), backgroundColor: '#9333EA', stack: 'combined', borderRadius: 0 },
+                  { label: 'OnlyFans (3rd)', data: sum('onlyfans_3rd'), backgroundColor: '#F97316', stack: 'combined', borderRadius: 0 },
+                  { label: 'Fansly (2nd)',   data: sum('fansly_2nd'),   backgroundColor: '#e11d7a', stack: 'combined', borderRadius: 0 },
+                  { label: 'Fansly (3rd)',   data: sum('fansly_3rd'),   backgroundColor: '#9f1259', stack: 'combined', borderRadius: 0 },
                 ],
               }
               const PLAT_META = [
-                { key: 'onlyfans_1st', label: 'OnlyFans', color: '#00AFF0' },
-                { key: 'fansly_1st',   label: 'Fansly',   color: '#FF3EA5' },
-                { key: 'onlyfans_2nd', label: 'OnlyFans (Will)', color: '#9333EA' },
+                { key: 'onlyfans_1st', label: 'OnlyFans',       color: '#00AFF0' },
+                { key: 'fansly_1st',   label: 'Fansly',         color: '#FF3EA5' },
+                { key: 'onlyfans_2nd', label: 'OnlyFans (2nd)', color: '#9333EA' },
+                { key: 'onlyfans_3rd', label: 'OnlyFans (3rd)', color: '#F97316' },
+                { key: 'fansly_2nd',   label: 'Fansly (2nd)',   color: '#e11d7a' },
+                { key: 'fansly_3rd',   label: 'Fansly (3rd)',   color: '#9f1259' },
               ]
               const crBarOptions = {
                 responsive: true, maintainAspectRatio: false,
@@ -922,15 +957,21 @@ export default function RevenueDashboard() {
               onlyfans_1st: crRows.filter(r => r.platform === 'onlyfans_1st').reduce((s, r) => s + r.total_earnings_gross * apply, 0),
               fansly_1st:   crRows.filter(r => r.platform === 'fansly_1st').reduce((s, r) => s + r.total_earnings_gross * apply, 0),
               onlyfans_2nd: crRows.filter(r => r.platform === 'onlyfans_2nd').reduce((s, r) => s + r.total_earnings_gross * apply, 0),
+              onlyfans_3rd: crRows.filter(r => r.platform === 'onlyfans_3rd').reduce((s, r) => s + r.total_earnings_gross * apply, 0),
+              fansly_2nd:   crRows.filter(r => r.platform === 'fansly_2nd').reduce((s, r) => s + r.total_earnings_gross * apply, 0),
+              fansly_3rd:   crRows.filter(r => r.platform === 'fansly_3rd').reduce((s, r) => s + r.total_earnings_gross * apply, 0),
             }
             const grandTotal = Object.values(totals).reduce((s, v) => s + v, 0)
             return (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginTop: 20 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 16, marginTop: 20 }}>
                 {[
-                  { label: 'Total',        value: grandTotal,         color: '#FF6B00' },
-                  { label: 'OnlyFans', value: totals.onlyfans_1st, color: '#00AFF0' },
-                  { label: 'Fansly',   value: totals.fansly_1st,   color: '#FF3EA5' },
-                  { label: 'OnlyFans (Will)', value: totals.onlyfans_2nd, color: '#9333EA' },
+                  { label: 'Total',             value: grandTotal,           color: '#FF6B00' },
+                  { label: 'OnlyFans',          value: totals.onlyfans_1st,  color: '#00AFF0' },
+                  { label: 'Fansly',            value: totals.fansly_1st,    color: '#FF3EA5' },
+                  { label: 'OnlyFans (2nd)',    value: totals.onlyfans_2nd,  color: '#9333EA' },
+                  { label: 'OnlyFans (3rd)',    value: totals.onlyfans_3rd,  color: '#F97316' },
+                  { label: 'Fansly (2nd)',      value: totals.fansly_2nd,    color: '#e11d7a' },
+                  { label: 'Fansly (3rd)',      value: totals.fansly_3rd,    color: '#9f1259' },
                 ].map(({ label, value, color }) => (
                   <div key={label} style={{ background: '#111', border: `1px solid #222`, borderRadius: 12, padding: '18px 20px', borderTop: `3px solid ${color}` }}>
                     <p style={{ color: '#666', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.7, margin: '0 0 6px' }}>{label}</p>
