@@ -58,7 +58,7 @@ export const MODELS: ModelConfig[] = [
     deal: { type: 'salary', amount: 1500 },
     accountSlots: 1,
     color: '#84CC16',
-    platforms: ['onlyfans_1st', 'fansly_2nd'],
+    platforms: ['onlyfans_1st', 'onlyfans_2nd', 'fansly_2nd'],
   },
   {
     name: 'Mia',
