@@ -22,6 +22,7 @@ interface AutoMsg {
   collections: MsgCollection[]
   totalNumberOfTimeSent: string
   totalNumberOfPurchases: string
+  totalNumberOfViewed?: string
   totalRevenue: string
   sentTime: number
   trigger: number
@@ -35,6 +36,7 @@ interface PMM {
   collections: MsgCollection[]
   totalNumberOfTimeSent: string
   totalNumberOfPurchases: string
+  totalNumberOfViewed?: string
   totalRevenue: string
   sentTime: number
 }
@@ -93,6 +95,25 @@ const STATUS_COLOR: Record<string, string> = {
 type SortKey = 'revenue' | 'purchases' | 'sends' | 'cvr' | 'rps'
 type MsgTab  = 'auto' | 'pmm'
 
+// ── CSV export ────────────────────────────────────────────────────────────────
+
+function escCsv(v: string | number): string {
+  const s = String(v ?? '')
+  return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+function buildCsv(rows: string[][]): string {
+  return rows.map(r => r.map(escCsv).join(',')).join('\n')
+}
+
+function triggerDownload(csv: string, filename: string) {
+  const blob = new Blob([csv], { type: 'text/csv' })
+  const url  = URL.createObjectURL(blob)
+  const a    = Object.assign(document.createElement('a'), { href: url, download: filename })
+  document.body.appendChild(a); a.click()
+  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url) }, 100)
+}
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function MessageStatsPage() {
@@ -103,6 +124,61 @@ export default function MessageStatsPage() {
   const [msgTab, setMsgTab]           = useState<MsgTab>('auto')
   const [sortKey, setSortKey]         = useState<SortKey>('revenue')
   const [expandedId, setExpandedId]   = useState<string | null>(null)
+  const [exporting, setExporting]     = useState(false)
+  const [exportProgress, setExportProgress] = useState('')
+
+  async function downloadAllCSV() {
+    setExporting(true)
+    try {
+      const header = ['Model', 'Type', 'Status', 'Trigger', 'Sent Date', 'Lists (Include)', 'Lists (Exclude)', 'Preview', 'Sends', 'Viewed', 'Purchases', 'Conv Rate %', 'Revenue $', 'Rev/Send $']
+      const rows: string[][] = [header]
+
+      for (let i = 0; i < MODEL_NAMES.length; i++) {
+        const model = MODEL_NAMES[i]
+        setExportProgress(`Fetching ${model} (${i + 1}/${MODEL_NAMES.length})…`)
+        try {
+          const res  = await fetch(`/api/message-stats?model=${encodeURIComponent(model)}`)
+          const json = await res.json() as ModelData & { error?: string }
+          if (json.error) continue
+
+          const addMsgs = (msgs: (AutoMsg | PMM)[], type: string) => {
+            for (const msg of msgs) {
+              const trigger = type === 'Automated' && 'trigger' in msg
+                ? (TRIGGER_LABELS[(msg as AutoMsg).trigger] ?? `Trigger ${(msg as AutoMsg).trigger}`)
+                : ''
+              const preview = msg.collections?.[0]?.messages?.[0]?.messageContent
+                ? stripHtml(msg.collections[0].messages[0].messageContent).slice(0, 200)
+                : ''
+              const sends   = num(msg.totalNumberOfTimeSent)
+              const viewed  = msg.totalNumberOfViewed != null ? num(msg.totalNumberOfViewed) : ''
+              const purch   = num(msg.totalNumberOfPurchases)
+              const revenue = rev(msg.totalRevenue)
+              const sentDate = msg.sentTime ? new Date(msg.sentTime).toISOString().slice(0, 10) : ''
+              rows.push([
+                model, type, msg.status, trigger, sentDate,
+                (msg.includeListNames ?? []).join('; '),
+                (msg.excludeListNames ?? []).join('; '),
+                preview,
+                String(sends), String(viewed), String(purch),
+                cvr(sends, purch).toFixed(2),
+                revenue.toFixed(2),
+                rps(sends, revenue).toFixed(4),
+              ])
+            }
+          }
+
+          addMsgs(json.autoMsgs ?? [], 'Automated')
+          addMsgs(json.pmms ?? [], 'PMM')
+        } catch { /* skip model on error */ }
+      }
+
+      const date = new Date().toISOString().slice(0, 10)
+      triggerDownload(buildCsv(rows), `message-stats-${date}.csv`)
+    } finally {
+      setExporting(false)
+      setExportProgress('')
+    }
+  }
 
   const load = useCallback(async (model: string) => {
     setLoading(true)
@@ -152,11 +228,36 @@ export default function MessageStatsPage() {
     <div style={{ paddingBottom: 40 }}>
 
       {/* Header */}
-      <div style={{ marginBottom: 24 }}>
-        <h1 style={{ color: '#fff', fontSize: 22, fontWeight: 700, margin: '0 0 4px' }}>Message Stats</h1>
-        <p style={{ color: '#666', fontSize: 13, margin: 0 }}>
-          Automated message and PMM performance — last 90 days
-        </p>
+      <div style={{ marginBottom: 24, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+        <div>
+          <h1 style={{ color: '#fff', fontSize: 22, fontWeight: 700, margin: '0 0 4px' }}>Message Stats</h1>
+          <p style={{ color: '#666', fontSize: 13, margin: 0 }}>
+            Automated message and PMM performance — last 90 days
+          </p>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {exportProgress && (
+            <span style={{ fontSize: 12, color: '#555' }}>{exportProgress}</span>
+          )}
+          <button
+            onClick={downloadAllCSV}
+            disabled={exporting}
+            style={{
+              padding: '8px 16px', borderRadius: 8, border: '1px solid #333',
+              background: exporting ? '#111' : 'transparent',
+              color: exporting ? '#444' : '#aaa',
+              cursor: exporting ? 'not-allowed' : 'pointer',
+              fontSize: 13, display: 'flex', alignItems: 'center', gap: 6,
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            {exporting ? 'Exporting…' : 'Download All CSV'}
+          </button>
+        </div>
       </div>
 
       {/* Model tabs */}
@@ -302,6 +403,7 @@ export default function MessageStatsPage() {
                         { label: 'Conv. Rate', value: fmtP(cvrVal),   highlight: sortKey === 'cvr'        },
                         { label: 'Rev/Send',   value: fmt$(rpsVal),   highlight: sortKey === 'rps'        },
                         { label: 'Sends',      value: fmtN(sends),    highlight: sortKey === 'sends'      },
+                        ...(msg.totalNumberOfViewed != null ? [{ label: 'Viewed', value: fmtN(num(msg.totalNumberOfViewed)), highlight: false }] : []),
                       ].map(s => (
                         <div key={s.label}>
                           <div style={{ fontSize: 10, color: s.highlight ? '#06B6D4' : '#444', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 2 }}>

@@ -808,7 +808,9 @@ export default function AccountTrackingPage() {
                       {a.model_name ?? <span style={{ color: '#333' }}>—</span>}
                     </td>
                     <td style={{ padding: '10px 14px', fontSize: 12, color: '#ddd', fontWeight: 500, maxWidth: COL_W.username, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {a.username ? `@${a.username}` : <span style={{ color: '#333' }}>—</span>}
+                      {a.username
+                        ? <a href={`https://instagram.com/${a.username}`} target="_blank" rel="noopener noreferrer" style={{ color: '#E1306C', textDecoration: 'none', fontWeight: 600 }} onMouseEnter={e => (e.currentTarget.style.textDecoration='underline')} onMouseLeave={e => (e.currentTarget.style.textDecoration='none')}>@{a.username}</a>
+                        : <span style={{ color: '#333' }}>—</span>}
                     </td>
                     <td style={{ padding: '10px 14px', maxWidth: COL_W.email, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       <span style={{ fontSize: 12, color: '#888' }}>{a.email ?? <span style={{ color: '#333' }}>—</span>}</span>
