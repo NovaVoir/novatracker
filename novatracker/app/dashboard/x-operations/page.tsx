@@ -459,7 +459,7 @@ export default function XOperationsPage() {
             <PhaseContainer phase="Phase 4" days="Day 22+" color={ORANGE}>
               <div style={{ color: MUTED, fontSize: 12, marginBottom: 12 }}>Goal: Fully operational at maximum daily output. Same as the full daily SOP.</div>
               <SessionRow session="S1" color={S1} tasks={[
-                '3 posts — hook image/video, conversion image/video, text tweet (rotating format)',
+                '3 posts — hook image/video × 2, text tweet (rotating format)',
               ]} />
               <SessionRow session="S2" color={S2} tasks={[
                 '5 SFW comments on other creators\' posts',
@@ -556,7 +556,7 @@ export default function XOperationsPage() {
                 <div style={{ color: S1, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>All 5 accounts — Schedule all 3 posts</div>
                 <BulletList items={[
                   'Post 1 — Image or video hook. Use the creator\'s best SFW content. Caption must stop the scroll: reaction bait, humour, in-character line, or curiosity gap',
-                  'Post 2 — Image or video conversion. Soft CTA: "the full set is in the link", "link in bio for the rest", "you know where to find me". Never a direct OF link in the tweet text',
+                  'Post 2 — Image or video hook. Same goal as Post 1 — capture attention and stop the scroll. Different content, same energy. Strong caption, no promotional angle',
                   'Post 3 — Text tweet using a rotating format: character poll, hot take, this or that, in-character line, or fandom reaction',
                   'Posts can go out in any order but must be spaced throughout the day',
                 ]} />
