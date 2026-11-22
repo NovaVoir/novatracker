@@ -14,22 +14,23 @@ const BLUE = '#3b82f6'
 const PURPLE = '#8b5cf6'
 const ORANGE = '#f97316'
 
-type Section = {
-  id: string
-  label: string
-  short: string
-}
+// Session colours — always consistent across every phase
+const S1 = PURPLE   // Session 1: Content / Scheduling
+const S2 = BLUE     // Session 2: First engagement block
+const S3 = ORANGE   // Session 3: Second engagement block
+
+type Section = { id: string; label: string; short: string }
 
 const SECTIONS: Section[] = [
-  { id: 'adspower',      label: 'AdsPower Protocol',              short: '1' },
-  { id: 'golden-rule',   label: 'The Golden Rule',                short: '2' },
-  { id: 'health-check',  label: 'Account Health Check',           short: '3' },
-  { id: 'warmup',        label: 'New Account Warm-Up',            short: '4' },
+  { id: 'adspower',      label: 'AdsPower Protocol',                short: '1' },
+  { id: 'golden-rule',   label: 'The Golden Rule',                  short: '2' },
+  { id: 'health-check',  label: 'Account Health Check',             short: '3' },
+  { id: 'warmup',        label: 'New Account Warm-Up',              short: '4' },
   { id: 'reactivation',  label: 'Established Account Reactivation', short: '5' },
-  { id: 'daily-sop',     label: 'Daily SOP',                      short: '6' },
-  { id: 'caption-rules', label: 'Caption & Content Rules',        short: '7' },
-  { id: 'weekly',        label: 'Weekly Rhythm',                  short: '8' },
-  { id: 'quick-ref',     label: 'Quick Reference',                short: '9' },
+  { id: 'daily-sop',     label: 'Daily SOP',                        short: '6' },
+  { id: 'caption-rules', label: 'Caption & Content Rules',          short: '7' },
+  { id: 'weekly-review', label: 'Weekly Review',                    short: '8' },
+  { id: 'quick-ref',     label: 'Quick Reference',                  short: '9' },
 ]
 
 function SectionHeading({ number, title, color = BLUE }: { number: string; title: string; color?: string }) {
@@ -98,34 +99,6 @@ function BulletList({ items, color = MUTED }: { items: string[]; color?: string 
   )
 }
 
-function PhaseCard({ phase, days, goal, dos, avoid, color }: {
-  phase: string; days: string; goal: string; dos: string[]; avoid: string; color: string
-}) {
-  return (
-    <Card style={{ marginBottom: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-        <div style={{
-          background: color, borderRadius: 6, padding: '3px 10px',
-          fontSize: 12, fontWeight: 700, color: '#fff',
-        }}>{phase}</div>
-        <span style={{ color: MUTED, fontSize: 12 }}>{days}</span>
-      </div>
-      <div style={{ marginBottom: 10 }}>
-        <div style={{ color: MUTED, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 4 }}>Goal</div>
-        <div style={{ color: TEXT, fontSize: 13 }}>{goal}</div>
-      </div>
-      <div style={{ marginBottom: 10 }}>
-        <div style={{ color: GREEN, fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 6 }}>Do</div>
-        <BulletList items={dos} color={GREEN} />
-      </div>
-      <div style={{ background: `${RED}10`, border: `1px solid ${RED}30`, borderRadius: 6, padding: '8px 12px' }}>
-        <span style={{ color: RED, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8 }}>Avoid: </span>
-        <span style={{ color: '#ccc', fontSize: 12 }}>{avoid}</span>
-      </div>
-    </Card>
-  )
-}
-
 function Table({ headers, rows }: { headers: string[]; rows: (string | React.ReactNode)[][] }) {
   return (
     <div style={{ overflowX: 'auto' }}>
@@ -159,19 +132,57 @@ function Table({ headers, rows }: { headers: string[]; rows: (string | React.Rea
   )
 }
 
-function TimeBlock({ time, title, color, children }: { time: string; title: string; color: string; children: React.ReactNode }) {
+// Session block — colour is always S1/S2/S3, consistent across all phases
+function SessionBlock({ session, label, color, children }: {
+  session: string; label: string; color: string; children: React.ReactNode
+}) {
   return (
-    <div style={{ marginBottom: 20 }}>
+    <div style={{ marginBottom: 16 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
         <div style={{
-          background: `${color}20`, border: `1px solid ${color}40`,
-          borderRadius: 6, padding: '3px 10px', fontSize: 11, fontWeight: 700, color,
-        }}>{time}</div>
-        <span style={{ color: TEXT, fontSize: 13, fontWeight: 600 }}>{title}</span>
+          background: color, borderRadius: 6, padding: '4px 12px',
+          fontSize: 11, fontWeight: 800, color: '#fff', textTransform: 'uppercase', letterSpacing: 1,
+        }}>{session}</div>
+        <span style={{ color: TEXT, fontSize: 13, fontWeight: 600 }}>{label}</span>
       </div>
-      <div style={{ paddingLeft: 16, borderLeft: `2px solid ${color}30` }}>
+      <div style={{
+        paddingLeft: 16, borderLeft: `3px solid ${color}40`,
+        display: 'flex', flexDirection: 'column', gap: 8,
+      }}>
         {children}
       </div>
+    </div>
+  )
+}
+
+// Phase container for warm-up / reactivation
+function PhaseContainer({ phase, days, color, children }: {
+  phase: string; days: string; color: string; children: React.ReactNode
+}) {
+  return (
+    <div style={{ marginBottom: 20 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+        <div style={{ background: color, borderRadius: 6, padding: '4px 14px', fontSize: 12, fontWeight: 700, color: '#fff' }}>
+          {phase}
+        </div>
+        <span style={{ color: MUTED, fontSize: 12 }}>{days}</span>
+      </div>
+      <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10, padding: '16px 20px' }}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function SessionRow({ session, color, tasks }: { session: string; color: string; tasks: string[] }) {
+  return (
+    <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', marginBottom: 10 }}>
+      <div style={{
+        background: `${color}20`, border: `1px solid ${color}40`, borderRadius: 5,
+        padding: '3px 9px', fontSize: 10, fontWeight: 800, color,
+        textTransform: 'uppercase', letterSpacing: 0.8, flexShrink: 0, marginTop: 2,
+      }}>{session}</div>
+      <BulletList items={tasks} />
     </div>
   )
 }
@@ -197,6 +208,22 @@ export default function XOperationsPage() {
             </div>
           </div>
         </div>
+
+        {/* Session colour legend */}
+        <div style={{ padding: '10px 20px 14px', borderBottom: `1px solid ${BORDER}`, marginBottom: 8 }}>
+          <div style={{ color: MUTED, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Session Key</div>
+          {[
+            { label: 'Session 1 — Content', color: S1 },
+            { label: 'Session 2 — Engagement', color: S2 },
+            { label: 'Session 3 — Engagement', color: S3 },
+          ].map(s => (
+            <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 5 }}>
+              <div style={{ width: 10, height: 10, borderRadius: 3, background: s.color, flexShrink: 0 }} />
+              <span style={{ color: MUTED, fontSize: 10 }}>{s.label}</span>
+            </div>
+          ))}
+        </div>
+
         {SECTIONS.map(s => (
           <button key={s.id} onClick={() => setActive(s.id)} style={{
             display: 'flex', alignItems: 'center', gap: 10,
@@ -354,64 +381,95 @@ export default function XOperationsPage() {
         {active === 'warmup' && (
           <div>
             <SectionHeading number="4" title="New Account Warm-Up" color={PURPLE} />
-            <p style={{ color: MUTED, fontSize: 13, lineHeight: 1.7, marginBottom: 20 }}>
-              Every new account must go through this phased warm-up before moving to the full daily schedule. Do not skip phases or compress the timeline.
+            <p style={{ color: MUTED, fontSize: 13, lineHeight: 1.7, marginBottom: 8 }}>
+              Every new account must go through this phased warm-up before moving to the full daily schedule. The three-session structure runs at every phase — only the volumes change.
             </p>
 
-            <PhaseCard
-              phase="Phase 1" days="Days 1–7" color={BLUE}
-              goal="Make the account look like a real, active person before anything promotional happens."
-              dos={[
-                'Complete the profile fully — profile picture, banner, bio, display name. No bio link yet',
-                'Follow 10–20 accounts in the cosplay, anime, and gaming space. SFW only',
-                'Scroll the feed for 10–15 minutes per day',
-                'Leave 2–3 genuine comments per day on SFW cosplay or anime posts. Keep them natural. No selling',
-                'Do not post any content',
-                'Do not add any bio link',
-                'Do not follow more than 20 accounts total this week',
-              ]}
-              avoid="Posting anything. Adding a bio link. Engaging with anything NSFW. Following large numbers of accounts."
-            />
+            {/* Session legend inline */}
+            <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap' }}>
+              {[{ label: 'Session 1 — Content', color: S1 }, { label: 'Session 2 — Engagement', color: S2 }, { label: 'Session 3 — Engagement', color: S3 }].map(s => (
+                <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 6, background: `${s.color}15`, border: `1px solid ${s.color}30`, borderRadius: 6, padding: '4px 10px' }}>
+                  <div style={{ width: 8, height: 8, borderRadius: 2, background: s.color }} />
+                  <span style={{ color: s.color, fontSize: 11, fontWeight: 600 }}>{s.label}</span>
+                </div>
+              ))}
+            </div>
 
-            <PhaseCard
-              phase="Phase 2" days="Days 8–14" color={GREEN}
-              goal="Introduce the creator's presence naturally as a cosplay account, not a promotional one."
-              dos={[
-                'Post 1 time per day — SFW cosplay content only. Character reveals, outfit photos, fandom reactions. Nothing suggestive',
-                'Leave 4–5 comments per day on SFW posts',
-                'Like strategy at reduced volume — 5 people per day: 1 like on their reply to a similar creator\'s post, 1 like on their most recent tweet. 10 likes total. SFW only',
-                'Follow up to 10 new accounts per day',
-              ]}
-              avoid="Posting more than once per day. NSFW engagement. Adding the bio link. Quote tweeting or any promotional push."
-            />
+            <PhaseContainer phase="Phase 1" days="Days 1–7" color={BLUE}>
+              <div style={{ color: MUTED, fontSize: 12, marginBottom: 12 }}>Goal: Make the account look like a real, active person before anything promotional happens.</div>
+              <SessionRow session="S1" color={S1} tasks={[
+                'No posts. Set up profile fully — profile picture, banner, bio, display name. No bio link yet',
+                'Follow 10–20 SFW accounts in the cosplay, anime, and gaming space',
+                'Scroll the feed for 10–15 minutes',
+              ]} />
+              <SessionRow session="S2" color={S2} tasks={[
+                '1–2 genuine SFW comments on cosplay or anime posts. Keep them natural. No selling',
+                'No like strategy yet',
+              ]} />
+              <SessionRow session="S3" color={S3} tasks={[
+                '1 SFW comment',
+                'No like strategy yet',
+              ]} />
+              <div style={{ background: `${RED}10`, border: `1px solid ${RED}30`, borderRadius: 6, padding: '8px 12px', marginTop: 8 }}>
+                <span style={{ color: RED, fontSize: 11, fontWeight: 700 }}>Avoid: </span>
+                <span style={{ color: '#ccc', fontSize: 12 }}>Posting anything. Adding a bio link. Engaging with anything NSFW. Following more than 20 accounts total this week.</span>
+              </div>
+            </PhaseContainer>
 
-            <PhaseCard
-              phase="Phase 3" days="Days 15–21" color={AMBER}
-              goal="Move toward the full daily schedule. Introduce the bio link."
-              dos={[
-                'Post 2 times per day — 1 image or video, 1 text post',
-                'Add the landing page link to the bio. Never a direct OF link — always the landing page',
-                'Leave 7–8 comments per day on SFW posts only',
-                'Like strategy increases to 10 people per day — 20 likes total',
-                'Follow up to 20 new accounts per day',
-                'Begin scheduling posts in advance',
-              ]}
-              avoid="Jumping to 3 posts per day before Phase 4. Any NSFW engagement."
-            />
+            <PhaseContainer phase="Phase 2" days="Days 8–14" color={GREEN}>
+              <div style={{ color: MUTED, fontSize: 12, marginBottom: 12 }}>Goal: Introduce the creator's presence naturally as a cosplay account, not a promotional one.</div>
+              <SessionRow session="S1" color={S1} tasks={[
+                'Schedule 1 post — SFW hook content only. Character reveals, outfit photos, fandom reactions. Nothing suggestive',
+                'No bio link yet',
+              ]} />
+              <SessionRow session="S2" color={S2} tasks={[
+                '2–3 SFW comments on other creators\' posts',
+                'Like strategy — 5 people (1 like on their reply to a similar creator\'s post, 1 like on their most recent tweet) = 10 likes',
+              ]} />
+              <SessionRow session="S3" color={S3} tasks={[
+                '2 SFW comments',
+                'No like strategy',
+              ]} />
+              <div style={{ background: `${RED}10`, border: `1px solid ${RED}30`, borderRadius: 6, padding: '8px 12px', marginTop: 8 }}>
+                <span style={{ color: RED, fontSize: 11, fontWeight: 700 }}>Avoid: </span>
+                <span style={{ color: '#ccc', fontSize: 12 }}>More than 1 post per day. NSFW engagement. Adding the bio link. Quote tweeting or any promotional push.</span>
+              </div>
+            </PhaseContainer>
 
-            <PhaseCard
-              phase="Phase 4" days="Day 22+" color={ORANGE}
-              goal="Fully operational at maximum daily output."
-              dos={[
-                '3 posts per day — 2 image or video, 1 text',
-                '10 comments per day on SFW posts only',
-                'Like strategy — 20 people per day, 40 likes total',
-                '20–30 new follows per day from competitor fanbases',
-                'Soft conversion language in evening posts — "link in bio for more", "you know where to find me"',
-                'Schedule content in advance using Buffer or native scheduler',
-              ]}
-              avoid="NSFW engagement. Posting direct OF links in tweet text."
-            />
+            <PhaseContainer phase="Phase 3" days="Days 15–21" color={AMBER}>
+              <div style={{ color: MUTED, fontSize: 12, marginBottom: 12 }}>Goal: Move toward the full daily schedule. Introduce the bio link.</div>
+              <SessionRow session="S1" color={S1} tasks={[
+                'Schedule 2 posts — 1 hook image or video, 1 text tweet (character poll, hot take, or in-character line)',
+                'Add the landing page link to the bio this week. Never a direct OF link — always the landing page',
+              ]} />
+              <SessionRow session="S2" color={S2} tasks={[
+                '3–4 SFW comments on other creators\' posts',
+                'Like strategy — 7–8 people = 14–16 likes',
+              ]} />
+              <SessionRow session="S3" color={S3} tasks={[
+                '3–4 SFW comments',
+                'Like strategy — 3 people = 6 likes',
+              ]} />
+              <div style={{ background: `${RED}10`, border: `1px solid ${RED}30`, borderRadius: 6, padding: '8px 12px', marginTop: 8 }}>
+                <span style={{ color: RED, fontSize: 11, fontWeight: 700 }}>Avoid: </span>
+                <span style={{ color: '#ccc', fontSize: 12 }}>Jumping to 3 posts before Phase 4. Any NSFW engagement.</span>
+              </div>
+            </PhaseContainer>
+
+            <PhaseContainer phase="Phase 4" days="Day 22+" color={ORANGE}>
+              <div style={{ color: MUTED, fontSize: 12, marginBottom: 12 }}>Goal: Fully operational at maximum daily output. Same as the full daily SOP.</div>
+              <SessionRow session="S1" color={S1} tasks={[
+                '3 posts — hook image/video, conversion image/video, text tweet (rotating format)',
+              ]} />
+              <SessionRow session="S2" color={S2} tasks={[
+                '5 SFW comments on other creators\' posts',
+                'Like strategy — 10 people = 20 likes',
+              ]} />
+              <SessionRow session="S3" color={S3} tasks={[
+                '5 SFW comments',
+                'Like strategy — 10 people = 20 likes',
+              ]} />
+            </PhaseContainer>
           </div>
         )}
 
@@ -420,10 +478,10 @@ export default function XOperationsPage() {
           <div>
             <SectionHeading number="5" title="Established Account Reactivation" color={AMBER} />
             <p style={{ color: MUTED, fontSize: 13, lineHeight: 1.7, marginBottom: 20 }}>
-              For accounts that already exist — a creator's existing account or a backup account handed over.
+              For accounts that already exist — a creator's existing account or a backup account handed over. Same three-session structure, compressed ramp.
             </p>
 
-            <Card style={{ marginBottom: 16 }}>
+            <Card style={{ marginBottom: 20 }}>
               <div style={{ color: AMBER, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 12 }}>Step 1 — Audit the Account on Day 1</div>
               <BulletList items={[
                 'Run the health check — if flagged, go to Recovery Protocol (Section 3)',
@@ -433,25 +491,45 @@ export default function XOperationsPage() {
               ]} />
             </Card>
 
-            <div style={{ marginBottom: 16 }}>
-              <div style={{ color: AMBER, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 12 }}>Step 2 — Reactivation Ramp</div>
-              <Table
-                headers={['Period', 'Posts/Day', 'Comments', 'Like Strategy', 'Max Follows']}
-                rows={[
-                  ['Days 1–2', '1 (SFW only)', '3–4', '5 people / 10 likes', '10'],
-                  ['Days 3–4', '2', '5–7', '10 people / 20 likes', '15'],
-                  ['Days 5–7', '3 (full schedule)', '10', '20 people / 40 likes', '20–30'],
-                ]}
-              />
-              <Callout color={AMBER} icon="💡">
-                If the account was recently active and healthy, compress the ramp to 3–4 days instead of 7.
-              </Callout>
-            </div>
+            <div style={{ color: TEXT, fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Step 2 — Reactivation Ramp</div>
 
-            <Card>
-              <div style={{ color: GREEN, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Step 3 — From Day 7</div>
-              <div style={{ color: TEXT, fontSize: 13 }}>The account moves to the standard daily SOP with no further ramp-up needed.</div>
-            </Card>
+            <PhaseContainer phase="Days 1–2" days="Reactivation start" color={BLUE}>
+              <SessionRow session="S1" color={S1} tasks={[
+                'Schedule 1 post (SFW only)',
+                'Complete the Day 1 audit and clean (delete NSFW, update profile)',
+              ]} />
+              <SessionRow session="S2" color={S2} tasks={[
+                '2–3 SFW comments',
+                'Like strategy — 5 people = 10 likes',
+              ]} />
+              <SessionRow session="S3" color={S3} tasks={[
+                '2 SFW comments',
+                'No like strategy',
+              ]} />
+            </PhaseContainer>
+
+            <PhaseContainer phase="Days 3–4" days="Ramping up" color={AMBER}>
+              <SessionRow session="S1" color={S1} tasks={['Schedule 2 posts']} />
+              <SessionRow session="S2" color={S2} tasks={[
+                '4–5 SFW comments',
+                'Like strategy — 8 people = 16 likes',
+              ]} />
+              <SessionRow session="S3" color={S3} tasks={[
+                '3–4 SFW comments',
+                'Like strategy — 4 people = 8 likes',
+              ]} />
+            </PhaseContainer>
+
+            <PhaseContainer phase="Days 5–7" days="Full schedule" color={GREEN}>
+              <div style={{ color: MUTED, fontSize: 12, marginBottom: 10 }}>Full schedule as per the Daily SOP. No further ramp-up needed from Day 7.</div>
+              <SessionRow session="S1" color={S1} tasks={['3 posts — hook, conversion, text tweet']} />
+              <SessionRow session="S2" color={S2} tasks={['5 SFW comments', 'Like strategy — 10 people = 20 likes']} />
+              <SessionRow session="S3" color={S3} tasks={['5 SFW comments', 'Like strategy — 10 people = 20 likes']} />
+            </PhaseContainer>
+
+            <Callout color={AMBER} icon="💡">
+              If the account was recently active and healthy, compress the ramp to 3–4 days instead of 7.
+            </Callout>
           </div>
         )}
 
@@ -459,98 +537,84 @@ export default function XOperationsPage() {
         {active === 'daily-sop' && (
           <div>
             <SectionHeading number="6" title="Daily SOP" color={BLUE} />
+
             <Callout color={BLUE} icon="📋">
-              This is the core operating procedure for every healthy, fully operational account — across all 5 accounts.
+              Three sessions per day, every day, across all 5 accounts. The session structure never changes — only the volumes change during warm-up.
             </Callout>
 
-            <TimeBlock time="Pre-Start" title="Health Check & AdsPower Setup" color={PURPLE}>
+            {/* Pre-start */}
+            <Card style={{ marginBottom: 20 }}>
+              <div style={{ color: MUTED, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10 }}>Pre-Start — Before Any Session</div>
               <div style={{ color: TEXT, fontSize: 13, lineHeight: 1.6 }}>
-                Before any posting or engagement, run the health check on all 5 accounts. Follow AdsPower protocol — Refresh → Open → Work → Close → Next — for every account.
+                Run the health check on all 5 accounts. Follow AdsPower protocol — Refresh → Open → Work → Close → Next — for every account, every session.
               </div>
-            </TimeBlock>
+            </Card>
 
-            <TimeBlock time="09:00–11:00" title="Morning Block — Accounts 1–3" color={BLUE}>
-              <Card style={{ marginBottom: 10 }}>
-                <div style={{ color: BLUE, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Post 1 — Image or Video (Hook Content)</div>
-                <BulletList items={[
-                  'Use the creator\'s highest quality SFW content',
-                  'Caption must stop the scroll — reaction bait, humour, in-character line, or curiosity gap',
-                  'No OF link in the post text — keep it implicit',
-                  'Schedule this for the morning slot',
-                ]} />
-              </Card>
+            {/* Session 1 */}
+            <SessionBlock session="Session 1" label="Morning — Content Scheduling" color={S1}>
               <Card>
-                <div style={{ color: BLUE, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Engagement Block — 10 mins per account</div>
+                <div style={{ color: S1, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>All 5 accounts — Schedule all 3 posts</div>
                 <BulletList items={[
-                  'Find 5–10 active creators in the same cosplay sub-niche',
-                  'Leave genuine, in-character comments on their recent posts — not "love this", something that reads as a person. A reaction, a funny line, agreement',
-                  'Only engage with posts that are fully SFW',
-                  'Prioritise posts that are gaining traction right now',
+                  'Post 1 — Image or video hook. Use the creator\'s best SFW content. Caption must stop the scroll: reaction bait, humour, in-character line, or curiosity gap',
+                  'Post 2 — Image or video conversion. Soft CTA: "the full set is in the link", "link in bio for the rest", "you know where to find me". Never a direct OF link in the tweet text',
+                  'Post 3 — Text tweet using a rotating format: character poll, hot take, this or that, in-character line, or fandom reaction',
+                  'Posts can go out in any order but must be spaced throughout the day',
                 ]} />
-              </Card>
-            </TimeBlock>
-
-            <TimeBlock time="12:00–13:30" title="Midday Block — Accounts 4–5 & Quote Posts" color={GREEN}>
-              <Card style={{ marginBottom: 10 }}>
-                <div style={{ color: GREEN, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Post 2 — Text Post (Engagement Bait)</div>
-                <BulletList items={[
-                  'One of: a question, a poll, a hot take, a "which character should I cosplay next" with options, a reaction to something trending in anime or gaming',
-                  'Personality-driven, in the creator\'s voice',
-                  'Goal is replies and quote tweets',
-                ]} />
-              </Card>
-              <Card>
-                <div style={{ color: GREEN, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Quote Post Opportunity — All 5 Accounts</div>
-                <BulletList items={[
-                  'Check what is trending or going viral in anime, gaming, or cosplay right now',
-                  'If a post is gaining serious traction and is relevant — quote tweet it using the creator\'s own image or video with a caption that ties the two together naturally',
-                  'Must feel like a genuine reaction. Must be fully SFW',
-                  'If it does not fit naturally, skip it and wait for a better one',
-                ]} />
-              </Card>
-            </TimeBlock>
-
-            <TimeBlock time="15:00–16:30" title="Afternoon Block" color={AMBER}>
-              <Card style={{ marginBottom: 10 }}>
-                <div style={{ color: AMBER, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Post 3 — Image or Video (Conversion Post)</div>
-                <BulletList items={[
-                  'Soft conversion content',
-                  'Caption examples: "the full set is in the link", "if you\'ve been on my page you already know", "link in bio for the rest"',
-                  'Never a direct OF link in the tweet text',
-                ]} />
-              </Card>
-              <Card>
-                <div style={{ color: AMBER, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Like Strategy — All 5 Accounts</div>
-                <BulletList items={[
-                  'Find a post from a similar cosplay creator posted within the last 5 hours',
-                  'Go to the comment section. Scan for male users — determined by profile picture or username. Skip any account that reads as female',
-                  'For each male user: like their reply on that post, then open their profile and like their most recent tweet. If they have no tweets, skip and move on',
-                  'Repeat with 20 people per account — 40 likes total. Takes roughly 15–20 minutes per account',
-                ]} />
-                <Callout color={AMBER} icon="💡">
-                  This tactic works because male fans with smaller accounts receive a like notification from an attractive female creator and will almost always visit the profile and frequently follow. It is one of the highest-converting low-effort tactics in the entire strategy.
+                <Callout color={S1} icon="✍️">
+                  <strong>Captions are written first, content chosen second. This is non-negotiable.</strong> Do not grab a good image and slap a generic caption on it.
                 </Callout>
               </Card>
-            </TimeBlock>
+            </SessionBlock>
 
-            <TimeBlock time="16:30–17:00" title="End of Day" color={ORANGE}>
-              <Card style={{ marginBottom: 10 }}>
-                <div style={{ color: ORANGE, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Competitor Follower Poaching — All 5 Accounts</div>
+            {/* Session 2 */}
+            <SessionBlock session="Session 2" label="Midday — First Engagement Block" color={S2}>
+              <Card>
+                <div style={{ color: S2, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Timed to when first posts go live — All 5 accounts</div>
                 <BulletList items={[
-                  'Go to the reply sections of the top 3–5 competitor accounts',
-                  'Find users who have engaged in the last 24–48 hours',
-                  'Follow them and like one of their recent posts',
-                  'Do not follow more than 20–30 new accounts per day per account',
+                  '5 SFW comments per account on other creators\' posts — genuine, in-character, something that reads as a person. A reaction, a funny line, agreement. Only SFW posts. Prioritise posts gaining traction right now',
+                  'Like strategy — 10 people per account: find a post from a similar cosplay creator within the last 5 hours, go to the comment section, scan for male users (by profile picture or username), skip female-presenting accounts',
+                  'For each male user: like their reply on that post, then open their profile and like their most recent tweet. If no tweets, skip',
+                  '10 people × 2 likes = 20 likes per account',
                 ]} />
+                <Callout color={S2} icon="💡">
+                  Male fans with smaller accounts receive a like notification from an attractive female creator and will almost always visit the profile and frequently follow. This is one of the highest-converting low-effort tactics in the entire strategy.
+                </Callout>
               </Card>
+            </SessionBlock>
+
+            {/* Session 3 */}
+            <SessionBlock session="Session 3" label="Afternoon / Evening — Second Engagement Block" color={S3}>
               <Card style={{ marginBottom: 10 }}>
-                <div style={{ color: ORANGE, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Schedule Tomorrow's Content</div>
-                <div style={{ color: TEXT, fontSize: 13 }}>Pre-schedule at least Posts 1 and 2 for each account. This keeps the morning block lighter and ensures no gaps in posting.</div>
+                <div style={{ color: S3, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Timed to when later posts go live — All 5 accounts</div>
+                <BulletList items={[
+                  '5 more SFW comments per account — same rules as Session 2',
+                  'Like strategy — another 10 people per account = 20 more likes per account',
+                  'Competitor follower poaching: go to the reply sections of the top 3–5 competitor accounts, find users who engaged in the last 24–48 hours, follow and like one of their recent posts. Max 20–30 new follows per account per day',
+                  'Pre-schedule tomorrow\'s Session 1 content where possible — keeps the morning block lighter',
+                ]} />
               </Card>
               <Callout color={RED} icon="🚩">
                 <strong>Flag to Hamish:</strong> Any account showing health issues. Any post significantly overperforming (10x normal engagement). Any issue with AdsPower, proxies, or account access.
               </Callout>
-            </TimeBlock>
+            </SessionBlock>
+
+            {/* Daily totals */}
+            <Card style={{ background: '#0d0d0d', border: `1px solid ${BORDER}` }}>
+              <div style={{ color: TEXT, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 12 }}>Daily Totals — Per Account at Full Schedule</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+                {[
+                  { label: 'Posts', value: '3', color: S1 },
+                  { label: 'Comments', value: '10', color: S2 },
+                  { label: 'People liked', value: '20', color: S3 },
+                  { label: 'Likes placed', value: '40', color: AMBER },
+                ].map(item => (
+                  <div key={item.label} style={{ textAlign: 'center', background: `${item.color}10`, border: `1px solid ${item.color}30`, borderRadius: 8, padding: '12px 8px' }}>
+                    <div style={{ fontSize: 24, fontWeight: 800, color: item.color }}>{item.value}</div>
+                    <div style={{ fontSize: 10, color: MUTED, marginTop: 2 }}>{item.label}</div>
+                  </div>
+                ))}
+              </div>
+            </Card>
           </div>
         )}
 
@@ -581,27 +645,48 @@ export default function XOperationsPage() {
           </div>
         )}
 
-        {/* ── Section 8: Weekly Rhythm ── */}
-        {active === 'weekly' && (
+        {/* ── Section 8: Weekly Review ── */}
+        {active === 'weekly-review' && (
           <div>
-            <SectionHeading number="8" title="Weekly Rhythm" color={GREEN} />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {[
-                { day: 'Monday', color: BLUE, task: 'Review last week\'s top-performing posts per account. Identify what drove the most profile visits and follows. Double down on that format this week.' },
-                { day: 'Wednesday', color: PURPLE, task: 'Refresh pinned posts on any account where the current pin is over 3 weeks old.' },
-                { day: 'Friday', color: GREEN, task: 'Check all landing pages are working and converting. Review follower growth rate per account and report to Hamish.' },
-                { day: 'Ongoing', color: AMBER, task: 'Watch anime and gaming trending topics daily. When a major release or character announcement drops — post character-relevant content within the first few hours. This window closes fast.' },
-              ].map(item => (
-                <Card key={item.day} style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
-                  <div style={{
-                    background: `${item.color}20`, border: `1px solid ${item.color}40`,
-                    borderRadius: 8, padding: '6px 14px', fontSize: 12, fontWeight: 700,
-                    color: item.color, flexShrink: 0, minWidth: 90, textAlign: 'center',
-                  }}>{item.day}</div>
-                  <div style={{ color: TEXT, fontSize: 13, lineHeight: 1.6 }}>{item.task}</div>
-                </Card>
-              ))}
-            </div>
+            <SectionHeading number="8" title="Weekly Review" color={GREEN} />
+            <Callout color={GREEN} icon="📊">
+              Every week, before anything else, review what happened last week. The goal is to find what worked, understand why, and double down on it. This is how the accounts compound over time.
+            </Callout>
+
+            <Card style={{ marginBottom: 14 }}>
+              <div style={{ color: GREEN, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 12 }}>Content Review — Every Account</div>
+              <BulletList items={[
+                'Pull the last 7 days of posts for each account and rank them by engagement — impressions, replies, profile visits, follows gained',
+                'Identify the top 2–3 performing posts per account. What format? What caption style? What subject? What time did it go live?',
+                'Identify any posts that completely underperformed relative to the average. What was different about those?',
+                'Look for patterns across accounts — if the same format or caption style is winning on multiple accounts, that is a signal. Prioritise it this week',
+                'Double down on what worked. This week\'s Session 1 content planning should lean heavily into the winning formats from last week',
+              ]} />
+            </Card>
+
+            <Card style={{ marginBottom: 14 }}>
+              <div style={{ color: BLUE, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 12 }}>Trend Monitoring — Niche Awareness</div>
+              <BulletList items={[
+                'Check what is currently gaining traction in the cosplay, anime, and gaming space — new character announcements, game releases, seasonal events, viral moments',
+                'If a trend is building, there is a window of 24–48 hours where posting relevant content can generate outsized reach. After that, the moment passes',
+                'Look at what competitor accounts are posting that is getting traction. Not to copy — to understand what the audience is responding to right now',
+                'Flag to Hamish any trend or moment that could be turned into content across multiple accounts at once',
+              ]} />
+            </Card>
+
+            <Card style={{ marginBottom: 14 }}>
+              <div style={{ color: AMBER, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 12 }}>Account Health & Growth Check</div>
+              <BulletList items={[
+                'Review follower growth rate per account for the past 7 days. Flag any account that is flat or declining to Hamish',
+                'Check all landing pages are working and routing correctly',
+                'Refresh pinned posts on any account where the current pin is over 3 weeks old',
+                'Check all bio links are pointing to the correct landing page',
+              ]} />
+            </Card>
+
+            <Callout color={PURPLE} icon="📝">
+              <strong>Report to Hamish weekly:</strong> Top-performing post per account, follower growth per account, any accounts underperforming or showing health issues, and any trends or opportunities spotted in the niche.
+            </Callout>
           </div>
         )}
 
@@ -611,16 +696,66 @@ export default function XOperationsPage() {
             <SectionHeading number="9" title="Quick Reference" color={MUTED} />
 
             <div style={{ marginBottom: 24 }}>
-              <div style={{ color: TEXT, fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Warm-Up Ramp Summary</div>
+              <div style={{ color: TEXT, fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Ramp-Up Summary by Phase & Session</div>
               <Table
-                headers={['Phase', 'Account Type', 'Timeline', 'Posts/Day', 'Comments/Day', 'Like Strategy', 'Follows/Day', 'Bio Link']}
+                headers={['Phase', 'Type', 'Timeline', 'S1 — Content', 'S2 — Engagement', 'S3 — Engagement', 'Bio Link']}
                 rows={[
-                  ['Phase 1', 'New', 'Days 1–7', '0', '2–3', 'None', '10–20 total', <span key="no1" style={{ color: RED }}>No</span>],
-                  ['Phase 2', 'New', 'Days 8–14', '1', '4–5', '5 people / 10 likes', '10', <span key="no2" style={{ color: RED }}>No</span>],
-                  ['Phase 3', 'New', 'Days 15–21', '2', '7–8', '10 people / 20 likes', '20', <span key="yes1" style={{ color: GREEN }}>Yes</span>],
-                  ['Phase 4', 'New', 'Day 22+', '3', '10', '20 people / 40 likes', '20–30', <span key="yes2" style={{ color: GREEN }}>Yes</span>],
-                  ['Reactivation', 'Established', 'Days 1–3', '1–2', '3–7', '5–10 people', '10–15', <span key="yes3" style={{ color: GREEN }}>Yes</span>],
-                  ['Full Schedule', 'Established', 'Day 7+', '3', '10', '20 people / 40 likes', '20–30', <span key="yes4" style={{ color: GREEN }}>Yes</span>],
+                  [
+                    <span key="p1" style={{ color: BLUE, fontWeight: 600 }}>Phase 1</span>,
+                    'New', 'Days 1–7',
+                    <span key="s1p1" style={{ color: S1 }}>0 posts. Profile setup, 10 min feed scroll</span>,
+                    <span key="s2p1" style={{ color: S2 }}>1–2 comments. No likes</span>,
+                    <span key="s3p1" style={{ color: S3 }}>1 comment. No likes</span>,
+                    <span key="bl1" style={{ color: RED }}>No</span>,
+                  ],
+                  [
+                    <span key="p2" style={{ color: GREEN, fontWeight: 600 }}>Phase 2</span>,
+                    'New', 'Days 8–14',
+                    <span key="s1p2" style={{ color: S1 }}>1 post (hook only)</span>,
+                    <span key="s2p2" style={{ color: S2 }}>2–3 comments. 5 people / 10 likes</span>,
+                    <span key="s3p2" style={{ color: S3 }}>2 comments. No likes</span>,
+                    <span key="bl2" style={{ color: RED }}>No</span>,
+                  ],
+                  [
+                    <span key="p3" style={{ color: AMBER, fontWeight: 600 }}>Phase 3</span>,
+                    'New', 'Days 15–21',
+                    <span key="s1p3" style={{ color: S1 }}>2 posts (hook + text tweet). Add bio link</span>,
+                    <span key="s2p3" style={{ color: S2 }}>3–4 comments. 7–8 people / 14–16 likes</span>,
+                    <span key="s3p3" style={{ color: S3 }}>3–4 comments. 3 people / 6 likes</span>,
+                    <span key="bl3" style={{ color: GREEN }}>Yes</span>,
+                  ],
+                  [
+                    <span key="p4" style={{ color: ORANGE, fontWeight: 600 }}>Phase 4</span>,
+                    'New', 'Day 22+',
+                    <span key="s1p4" style={{ color: S1 }}>3 posts</span>,
+                    <span key="s2p4" style={{ color: S2 }}>5 comments. 10 people / 20 likes</span>,
+                    <span key="s3p4" style={{ color: S3 }}>5 comments. 10 people / 20 likes</span>,
+                    <span key="bl4" style={{ color: GREEN }}>Yes</span>,
+                  ],
+                  [
+                    <span key="r12" style={{ color: BLUE, fontWeight: 600 }}>Reactivation</span>,
+                    'Established', 'Days 1–2',
+                    <span key="s1r1" style={{ color: S1 }}>1 post. Day 1: audit + clean account</span>,
+                    <span key="s2r1" style={{ color: S2 }}>2–3 comments. 5 people / 10 likes</span>,
+                    <span key="s3r1" style={{ color: S3 }}>2 comments. No likes</span>,
+                    <span key="blr1" style={{ color: GREEN }}>Yes</span>,
+                  ],
+                  [
+                    <span key="r34" style={{ color: AMBER, fontWeight: 600 }}>Reactivation</span>,
+                    'Established', 'Days 3–4',
+                    <span key="s1r2" style={{ color: S1 }}>2 posts</span>,
+                    <span key="s2r2" style={{ color: S2 }}>4–5 comments. 8 people / 16 likes</span>,
+                    <span key="s3r2" style={{ color: S3 }}>3–4 comments. 4 people / 8 likes</span>,
+                    <span key="blr2" style={{ color: GREEN }}>Yes</span>,
+                  ],
+                  [
+                    <span key="full" style={{ color: GREEN, fontWeight: 600 }}>Full Schedule</span>,
+                    'Any', 'Day 7+ / Phase 4',
+                    <span key="s1f" style={{ color: S1 }}>3 posts</span>,
+                    <span key="s2f" style={{ color: S2 }}>5 comments. 10 people / 20 likes</span>,
+                    <span key="s3f" style={{ color: S3 }}>5 comments. 10 people / 20 likes</span>,
+                    <span key="blf" style={{ color: GREEN }}>Yes</span>,
+                  ],
                 ]}
               />
             </div>
@@ -628,15 +763,18 @@ export default function XOperationsPage() {
             <div>
               <div style={{ color: TEXT, fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Daily Task Count at Full Schedule — All 5 Accounts</div>
               <Table
-                headers={['Task', 'Per Account', 'Total (5 Accounts)']}
+                headers={['Task', 'Session', 'Per Account', 'Total (5 Accounts)']}
                 rows={[
-                  ['Image/video posts', '2', '10'],
-                  ['Text posts', '1', '5'],
-                  ['Comments on other accounts', '10', '50'],
-                  ['Like strategy (people)', '20', '100'],
-                  ['Like strategy (likes placed)', '40', '200'],
-                  ['New follows', '20–30', '100–150'],
-                  ['Health checks', '1', '5'],
+                  ['Posts scheduled', <span key="s1a" style={{ color: S1, fontWeight: 600 }}>S1</span>, '3', '15'],
+                  ['Comments (first block)', <span key="s2a" style={{ color: S2, fontWeight: 600 }}>S2</span>, '5', '25'],
+                  ['Like strategy — people (first block)', <span key="s2b" style={{ color: S2, fontWeight: 600 }}>S2</span>, '10', '50'],
+                  ['Likes placed (first block)', <span key="s2c" style={{ color: S2, fontWeight: 600 }}>S2</span>, '20', '100'],
+                  ['Comments (second block)', <span key="s3a" style={{ color: S3, fontWeight: 600 }}>S3</span>, '5', '25'],
+                  ['Like strategy — people (second block)', <span key="s3b" style={{ color: S3, fontWeight: 600 }}>S3</span>, '10', '50'],
+                  ['Likes placed (second block)', <span key="s3c" style={{ color: S3, fontWeight: 600 }}>S3</span>, '20', '100'],
+                  ['Comments total', '—', '10', '50'],
+                  ['People liked total', '—', '20', '100'],
+                  ['Likes placed total', '—', '40', '200'],
                 ]}
               />
             </div>
