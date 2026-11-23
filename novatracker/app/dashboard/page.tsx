@@ -80,8 +80,15 @@ export default function RevenueDashboard() {
   const [syncLabel, setSyncLabel] = useState<string>('')
   const [fanslySyncStatus, setFanslySyncStatus] = useState<'idle' | 'syncing' | 'done' | 'error'>('idle')
   const [fanslyProgress, setFanslyProgress] = useState(0)   // 0-100
+  const [fanslyMsg, setFanslyMsg] = useState<string>('')
+  const [skippedAccounts, setSkippedAccounts] = useState<string[]>([])
   const [ofProgress,     setOfProgress]     = useState(0)   // 0-100 (timer-animated)
   const [modelsOpen, setModelsOpen] = useState(false)
+
+  // 30-day trend model selector — empty means "All"
+  const [trendSelected, setTrendSelected] = useState<string[]>([])
+  const [trendDropOpen, setTrendDropOpen] = useState(false)
+  const [trendSearch,   setTrendSearch]   = useState('')
 
   type DashTab = 'overview' | 'creator_reports'
   const [dashTab, setDashTab] = useState<DashTab>('overview')
@@ -164,6 +171,8 @@ export default function RevenueDashboard() {
       }
       const json = await res.json()
       if (json.error) throw new Error(json.error)
+      if (Array.isArray(json.skipped) && json.skipped.length > 0) setSkippedAccounts(json.skipped)
+      else setSkippedAccounts([])
       const now = new Date()
       localStorage.setItem('infloww_last_revenue_sync', now.toISOString())
       setLastSynced(now)
@@ -185,10 +194,45 @@ export default function RevenueDashboard() {
 
   useEffect(() => { syncRevenue() }, [syncRevenue])
 
+  const syncFanslyViaTokens = useCallback(async () => {
+    const res = await fetch('/api/fansly/sync-revenue?days=7')
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const json = await res.json()
+    if (json.message) setFanslyMsg(json.message)
+    else if (json.errors?.length) setFanslyMsg(json.errors.join(', '))
+    else if (json.synced?.length) setFanslyMsg(`Updated: ${json.synced.join(', ')}`)
+    return json
+  }, [])
+
   const syncFansly = useCallback(async () => {
     setFanslySyncStatus('syncing')
     setFanslyProgress(0)
+    setFanslyMsg('')
     const syncStartedAt = Date.now()
+
+    // First try the local Playwright scraper; if it's not running, fall back to server-side token sync
+    let scraperAvailable = false
+    try {
+      const ping = await fetch('http://localhost:3001/status', { signal: AbortSignal.timeout(3000) })
+      scraperAvailable = ping.ok
+    } catch { scraperAvailable = false }
+
+    if (!scraperAvailable) {
+      // Scraper not running — use stored tokens directly
+      try {
+        await syncFanslyViaTokens()
+        setFanslyProgress(100)
+        setFanslySyncStatus('done')
+        await fetchData()
+        setTimeout(() => { setFanslySyncStatus('idle'); setFanslyProgress(0) }, 4000)
+      } catch {
+        setFanslySyncStatus('error')
+        setFanslyProgress(0)
+        setTimeout(() => setFanslySyncStatus('idle'), 4000)
+      }
+      return
+    }
+
     try {
       const res = await fetch('http://localhost:3001/sync', { signal: AbortSignal.timeout(5000) })
       if (!res.ok) {
@@ -223,6 +267,8 @@ export default function RevenueDashboard() {
           if (!statusJson.isRunning && lastRunMs > syncStartedAt) {
             clearTimeout(deadline)
             clearInterval(poll)
+            // Also run server-side token sync to pick up any freshly saved tokens
+            syncFanslyViaTokens().catch(() => {})
             setFanslyProgress(100)
             setFanslySyncStatus('done')
             await fetchData()
@@ -318,47 +364,44 @@ export default function RevenueDashboard() {
   const allDates = Array.from(new Set(trendRows.map(r => r.date))).sort()
   const chartLabels = allDates.map(d => d.slice(5)) // MM-DD
 
-  let lineDatasets
-  if (model === 'all') {
-    const modelNames = Array.from(new Set(trendRows.map(r => r.model_name))).sort()
-    lineDatasets = modelNames.map(m => {
-      const byDate: Record<string, number> = {}
-      trendRows.filter(r => r.model_name === m).forEach(r => { byDate[r.date] = (byDate[r.date] ?? 0) + r.total_earnings_gross * apply })
-      return {
-        label: m,
-        data: allDates.map(d => byDate[d] ?? 0),
-        borderColor: MODEL_COLOURS[m] ?? '#888',
-        backgroundColor: 'transparent',
-        tension: 0.4,
-        pointRadius: 3,
-        pointHoverRadius: 5,
-      }
-    })
-  } else {
-    const byDate: Record<string, number> = {}
-    trendRows.forEach(r => { byDate[r.date] = (byDate[r.date] ?? 0) + r.total_earnings_gross * apply })
-    lineDatasets = [{
-      label: model,
-      data: allDates.map(d => byDate[d] ?? 0),
-      borderColor: MODEL_COLOURS[model] ?? '#FF6B00',
-      backgroundColor: (ctx: { chart: ChartJS }) => {
-        const gradient = ctx.chart.ctx.createLinearGradient(0, 0, 0, 280)
-        gradient.addColorStop(0, `${MODEL_COLOURS[model] ?? '#FF6B00'}40`)
-        gradient.addColorStop(1, `${MODEL_COLOURS[model] ?? '#FF6B00'}05`)
-        return gradient
-      },
-      fill: true,
-      tension: 0.4,
-      pointRadius: 3,
-      pointHoverRadius: 5,
-    }]
+  // All model names present in trend data
+  const trendModelNames = Array.from(new Set(trendRows.map(r => r.model_name))).sort()
+  // Which models to display: trendSelected (if non-empty) else all
+  const trendVisible = trendSelected.length > 0
+    ? trendSelected.filter(m => trendModelNames.includes(m))
+    : trendModelNames
+  const trendIsSolo  = trendVisible.length === 1
+
+  // Normalize hex to always 6-char so alpha suffix is valid (#888 → #888888)
+  function safeHex(h: string) {
+    const raw = (h ?? '#888888').replace('#', '')
+    return '#' + (raw.length === 3 ? raw.split('').map(c => c + c).join('') : raw.padEnd(6, '0'))
   }
+
+  const lineDatasets = trendVisible.map(m => {
+    const byDate: Record<string, number> = {}
+    trendRows.filter(r => r.model_name === m).forEach(r => { byDate[r.date] = (byDate[r.date] ?? 0) + r.total_earnings_gross * apply })
+    const colour = safeHex(MODEL_COLOURS[m] ?? '#888888')
+    return {
+      label: m,
+      data: allDates.map(d => byDate[d] ?? 0),
+      borderColor: colour,
+      // Static rgba fill — no canvas callback, no crash risk
+      backgroundColor: trendIsSolo ? `${colour}22` : 'transparent',
+      fill: trendIsSolo,
+      tension: 0.4,
+      pointRadius: trendIsSolo ? 3 : 2,
+      pointHoverRadius: 5,
+      borderWidth: trendIsSolo ? 2 : 1.5,
+    }
+  })
 
   const areaData = { labels: chartLabels, datasets: lineDatasets }
   const areaOptions = {
     responsive: true, maintainAspectRatio: false,
+    animation: false as const,
     plugins: {
-      legend: { display: model === 'all', labels: { color: '#888', boxWidth: 12, font: { size: 11 } } },
+      legend: { display: false },
       tooltip: {
         backgroundColor: '#1a1a1a', borderColor: '#333', borderWidth: 1,
         titleColor: '#888', bodyColor: '#fff',
@@ -692,6 +735,16 @@ export default function RevenueDashboard() {
             {syncErrMsg && syncStatus === 'idle' && (
               <div style={{ fontSize: 10, color: '#ef4444', textAlign: 'center', marginTop: 2, maxWidth: 200, wordBreak: 'break-word' }}>{syncErrMsg}</div>
             )}
+            {skippedAccounts.length > 0 && syncStatus === 'idle' && (
+              <div style={{
+                fontSize: 10, color: '#f59e0b', marginTop: 4, maxWidth: 220,
+                background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)',
+                borderRadius: 6, padding: '5px 8px',
+              }}>
+                <div style={{ fontWeight: 700, marginBottom: 2 }}>⚠ {skippedAccounts.length} account{skippedAccounts.length > 1 ? 's' : ''} not matched:</div>
+                {skippedAccounts.map(a => <div key={a} style={{ color: '#888' }}>· {a}</div>)}
+              </div>
+            )}
           </div>
 
           {/* Fansly sync — pink progress bar */}
@@ -732,6 +785,11 @@ export default function RevenueDashboard() {
                 : 'Update Fansly'}
             </span>
           </button>
+          {fanslyMsg && (fanslySyncStatus === 'done' || fanslySyncStatus === 'error' || fanslySyncStatus === 'idle') && (
+            <div style={{ fontSize: 11, color: fanslySyncStatus === 'error' ? '#ef4444' : '#666', marginTop: 4, maxWidth: 280 }}>
+              {fanslyMsg}
+            </div>
+          )}
         </div>
       </div>
 
@@ -781,14 +839,160 @@ export default function RevenueDashboard() {
           {/* Charts */}
           <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 20 }}>
             {/* Area chart */}
-            <div style={{ background: '#111111', border: '1px solid #222', borderRadius: 12, padding: 24 }}>
-              <p style={{ color: '#888', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.7, margin: '0 0 20px' }}>30-Day Trend</p>
-              <div style={{ height: 280 }}>
+            <div style={{ background: '#111111', border: '1px solid #222', borderRadius: 12, padding: 24, position: 'relative' }}>
+              {/* Header row */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+                <p style={{ color: '#888', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.7, margin: 0 }}>30-Day Trend</p>
+
+                {/* Model selector */}
+                <div style={{ position: 'relative' }}>
+                  <button
+                    onClick={() => { setTrendDropOpen(v => !v); setTrendSearch('') }}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 8,
+                      background: '#1a1a1a', border: '1px solid #2a2a2a',
+                      borderRadius: 8, padding: '6px 12px', cursor: 'pointer',
+                      fontSize: 12, color: '#ccc', minWidth: 160,
+                    }}
+                  >
+                    {trendSelected.length === 0
+                      ? <span style={{ color: '#888' }}>All models</span>
+                      : trendSelected.length === 1
+                        ? <><span style={{ width: 8, height: 8, borderRadius: '50%', background: MODEL_COLOURS[trendSelected[0]] ?? '#888', flexShrink: 0 }} />{trendSelected[0]}</>
+                        : <span>{trendSelected.length} selected</span>
+                    }
+                    <span style={{ marginLeft: 'auto', color: '#555', fontSize: 10 }}>▾</span>
+                  </button>
+
+                  {trendDropOpen && (
+                    <>
+                      <div onClick={() => setTrendDropOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 99 }} />
+                    <div style={{
+                      position: 'absolute', right: 0, top: '110%', zIndex: 100,
+                      background: '#161616', border: '1px solid #2a2a2a', borderRadius: 10,
+                      minWidth: 220, maxHeight: 320, overflow: 'hidden',
+                      display: 'flex', flexDirection: 'column',
+                      boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
+                    }}>
+                      {/* Search */}
+                      <div style={{ padding: '10px 12px', borderBottom: '1px solid #222' }}>
+                        <input
+                          autoFocus
+                          placeholder="Search model…"
+                          value={trendSearch}
+                          onChange={e => setTrendSearch(e.target.value)}
+                          style={{
+                            width: '100%', background: '#1a1a1a', border: '1px solid #2a2a2a',
+                            borderRadius: 6, color: '#fff', fontSize: 12, padding: '6px 10px',
+                            outline: 'none', boxSizing: 'border-box',
+                          }}
+                        />
+                      </div>
+
+                      {/* All option */}
+                      <button
+                        onClick={() => { setTrendSelected([]); setTrendDropOpen(false) }}
+                        style={{
+                          display: 'flex', alignItems: 'center', gap: 10,
+                          padding: '9px 14px', border: 'none', cursor: 'pointer', textAlign: 'left',
+                          background: trendSelected.length === 0 ? 'rgba(255,107,0,0.12)' : 'transparent',
+                          color: trendSelected.length === 0 ? '#FF6B00' : '#aaa',
+                          fontSize: 12, fontWeight: trendSelected.length === 0 ? 700 : 400,
+                          borderBottom: '1px solid #1e1e1e',
+                        }}
+                      >
+                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: trendSelected.length === 0 ? '#FF6B00' : '#333', flexShrink: 0 }} />
+                        All models
+                      </button>
+
+                      {/* Model list */}
+                      <div style={{ overflowY: 'auto', flex: 1 }}>
+                        {trendModelNames
+                          .filter(m => m.toLowerCase().includes(trendSearch.toLowerCase()))
+                          .map(m => {
+                            const isOn = trendSelected.includes(m)
+                            const colour = MODEL_COLOURS[m] ?? '#888'
+                            return (
+                              <button
+                                key={m}
+                                onClick={() => {
+                                  setTrendSelected(prev =>
+                                    prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m]
+                                  )
+                                }}
+                                style={{
+                                  display: 'flex', alignItems: 'center', gap: 10, width: '100%',
+                                  padding: '8px 14px', border: 'none', cursor: 'pointer', textAlign: 'left',
+                                  background: isOn ? `${colour}14` : 'transparent',
+                                  color: isOn ? '#fff' : '#888',
+                                  fontSize: 12, fontWeight: isOn ? 600 : 400,
+                                }}
+                              >
+                                <span style={{ width: 8, height: 8, borderRadius: '50%', background: isOn ? colour : '#333', flexShrink: 0, transition: 'background 0.15s' }} />
+                                {m}
+                                {isOn && <span style={{ marginLeft: 'auto', color: colour, fontSize: 10 }}>✓</span>}
+                              </button>
+                            )
+                          })
+                        }
+                      </div>
+                    </div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Selected model pills */}
+              {trendSelected.length > 1 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+                  {trendSelected.map(m => (
+                    <button
+                      key={m}
+                      onClick={() => setTrendSelected(prev => prev.filter(x => x !== m))}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 5,
+                        background: `${MODEL_COLOURS[m] ?? '#888'}18`,
+                        border: `1px solid ${MODEL_COLOURS[m] ?? '#888'}40`,
+                        borderRadius: 999, padding: '3px 10px 3px 8px',
+                        fontSize: 11, color: MODEL_COLOURS[m] ?? '#888', cursor: 'pointer',
+                      }}
+                    >
+                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: MODEL_COLOURS[m] ?? '#888' }} />
+                      {m}
+                      <span style={{ color: 'rgba(255,255,255,0.3)', marginLeft: 2 }}>×</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ height: 260 }}>
                 {allDates.length > 0
-                  ? <Line data={areaData} options={areaOptions as Parameters<typeof Line>[0]['options']} />
+                  ? <Line key={trendVisible.join('|')} data={areaData} options={areaOptions as Parameters<typeof Line>[0]['options']} />
                   : <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#555', fontSize: 13 }}>No trend data</div>
                 }
               </div>
+
+              {/* Inline legend (when showing all or multiple) */}
+              {trendVisible.length > 1 && (
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14, paddingTop: 12, borderTop: '1px solid #1a1a1a' }}>
+                  {trendVisible.map(m => (
+                    <button
+                      key={m}
+                      onClick={() => setTrendSelected([m])}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 5,
+                        background: 'transparent', border: 'none', cursor: 'pointer',
+                        padding: '2px 6px', borderRadius: 4,
+                        fontSize: 10, color: '#666',
+                      }}
+                      title={`Click to isolate ${m}`}
+                    >
+                      <span style={{ width: 18, height: 2, background: MODEL_COLOURS[m] ?? '#888', borderRadius: 1, display: 'inline-block' }} />
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Donut chart */}
