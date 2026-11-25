@@ -1,13 +1,28 @@
 import { NextRequest } from 'next/server'
+import { getSupabaseAdmin as getSupabase } from '@/lib/supabase'
+
+export const runtime = 'nodejs'
+
+// GET: generate a signed upload URL so the browser can PUT directly to Supabase
+// (bypasses Vercel's 4.5MB serverless body limit)
+export async function GET(request: NextRequest) {
+  const sb       = getSupabase()
+  const filename = request.nextUrl.searchParams.get('filename') ?? 'upload.jpg'
+  const model    = request.nextUrl.searchParams.get('model') ?? 'model'
+
+  const safeName = model.replace(/[^a-z0-9]/gi, '-').toLowerCase()
+  const ext      = filename.split('.').pop()?.toLowerCase() ?? 'jpg'
+  const path     = `${safeName}-${Date.now()}.${ext}`
+
+  const { data, error } = await sb.storage.from('model-photos').createSignedUploadUrl(path)
+  if (error || !data) return Response.json({ error: error?.message ?? 'Failed to create upload URL' }, { status: 500 })
+
+  const { data: { publicUrl } } = sb.storage.from('model-photos').getPublicUrl(path)
+  return Response.json({ signedUrl: data.signedUrl, path, publicUrl })
+}
 
 export async function POST(request: NextRequest) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  // Prefer service role key (bypasses RLS), fall back to anon key
-  const uploadKey   = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-
-  if (!supabaseUrl || !uploadKey) {
-    return Response.json({ error: 'Missing Supabase env vars' }, { status: 500 })
-  }
+  const sb = getSupabase()
 
   const formData  = await request.formData()
   const file      = formData.get('file') as File | null
@@ -15,31 +30,45 @@ export async function POST(request: NextRequest) {
 
   if (!file) return Response.json({ error: 'No file provided' }, { status: 400 })
 
-  const ext      = file.name.split('.').pop()?.toLowerCase() ?? 'jpg'
-  const safeName = modelName.replace(/[^a-z0-9]/gi, '-').toLowerCase()
-  const path     = `${safeName}-${Date.now()}.${ext}`
+  const originalExt = file.name.split('.').pop()?.toLowerCase() ?? 'jpg'
+  const isHeic = originalExt === 'heic' || originalExt === 'heif' ||
+                 file.type === 'image/heic' || file.type === 'image/heif'
+
+  let uploadBuffer: Uint8Array
+  let contentType: string
+  let ext: string
 
   const arrayBuffer = await file.arrayBuffer()
 
-  const uploadRes = await fetch(
-    `${supabaseUrl}/storage/v1/object/model-photos/${path}`,
-    {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${uploadKey}`,
-        'apikey': uploadKey,
-        'Content-Type': file.type,
-        'x-upsert': 'true',
-      },
-      body: arrayBuffer,
-    }
-  )
-
-  if (!uploadRes.ok) {
-    const errText = await uploadRes.text().catch(() => uploadRes.statusText)
-    return Response.json({ error: `Storage error (${uploadRes.status}): ${errText}` }, { status: 500 })
+  if (isHeic) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const heicConvert = require('heic-convert')
+    const jpegBuffer = await heicConvert({
+      buffer: Buffer.from(arrayBuffer),
+      format: 'JPEG',
+      quality: 0.9,
+    })
+    uploadBuffer = new Uint8Array(jpegBuffer)
+    contentType = 'image/jpeg'
+    ext = 'jpg'
+  } else {
+    uploadBuffer = new Uint8Array(arrayBuffer)
+    contentType = file.type || 'image/jpeg'
+    ext = originalExt
   }
 
-  const publicUrl = `${supabaseUrl}/storage/v1/object/public/model-photos/${path}`
+  const safeName = modelName.replace(/[^a-z0-9]/gi, '-').toLowerCase()
+  const path     = `${safeName}-${Date.now()}.${ext}`
+
+  const { error: uploadError } = await sb.storage
+    .from('model-photos')
+    .upload(path, uploadBuffer, { contentType, upsert: true })
+
+  if (uploadError) {
+    return Response.json({ error: `Storage error: ${uploadError.message}` }, { status: 500 })
+  }
+
+  const { data: { publicUrl } } = sb.storage.from('model-photos').getPublicUrl(path)
+
   return Response.json({ url: publicUrl })
 }

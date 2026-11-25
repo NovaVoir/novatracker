@@ -254,19 +254,24 @@ export default function InternalPromotions() {
     setImageLoading(prev => ({ ...prev, [idx]: true }))
     setImageErrors(prev => ({ ...prev, [idx]: '' }))
     try {
+      // Compress first (canvas → JPEG, max 1920px)
       const compressed = await compressImage(file)
-      const form = new FormData()
-      form.append('file', compressed)
-      form.append('modelName', addName || 'promo')
-      const res = await fetch('/api/upload-photo', { method: 'POST', body: form })
-      const text = await res.text()
-      let json: { url?: string; error?: string }
-      try { json = JSON.parse(text) } catch { throw new Error(text.slice(0, 120)) }
-      if (json.url) {
-        setAddImages(prev => ({ ...prev, [idx]: { file: compressed, url: json.url! } }))
-      } else {
-        setImageErrors(prev => ({ ...prev, [idx]: json.error ?? 'Upload failed' }))
-      }
+
+      // Get a signed upload URL — browser will PUT directly to Supabase,
+      // bypassing Vercel's 4.5MB serverless body limit entirely
+      const urlRes  = await fetch(`/api/upload-photo?filename=${encodeURIComponent(compressed.name)}&model=${encodeURIComponent(addName || 'promo')}`)
+      const urlJson = await urlRes.json() as { signedUrl?: string; publicUrl?: string; error?: string }
+      if (urlJson.error || !urlJson.signedUrl) throw new Error(urlJson.error ?? 'Could not get upload URL')
+
+      // PUT directly to Supabase storage
+      const uploadRes = await fetch(urlJson.signedUrl, {
+        method: 'PUT',
+        headers: { 'content-type': compressed.type || 'image/jpeg' },
+        body: compressed,
+      })
+      if (!uploadRes.ok) throw new Error(`Storage upload failed (${uploadRes.status})`)
+
+      setAddImages(prev => ({ ...prev, [idx]: { file: compressed, url: urlJson.publicUrl! } }))
     } catch (e) {
       setImageErrors(prev => ({ ...prev, [idx]: (e as Error).message ?? 'Upload failed' }))
     } finally {
