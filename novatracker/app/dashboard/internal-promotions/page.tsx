@@ -114,6 +114,7 @@ export default function InternalPromotions() {
   const [editPairing, setEditPairing] = useState<{ promoter: string; promoted: string; value: string } | null>(null)
 
   // Add creator modal
+  const DRAFT_KEY = 'novatracker_add_creator_draft'
   const [addOpen, setAddOpen]       = useState(false)
   const [addStage, setAddStage]     = useState(1)
   const [addName, setAddName]       = useState('')
@@ -125,7 +126,37 @@ export default function InternalPromotions() {
   const [imageErrors, setImageErrors] = useState<Record<number, string>>({})
   const [imageLoading, setImageLoading] = useState<Record<number, boolean>>({})
   const [imageSize, setImageSize] = useState<Record<number, string>>({})
+  const [hasDraft, setHasDraft]   = useState(false)
   const fileRefs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)]
+
+  // Check for a saved draft on mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY)
+      setHasDraft(!!raw)
+    } catch { /* ignore */ }
+  }, [])
+
+  // Auto-save draft whenever key fields change
+  useEffect(() => {
+    if (!addOpen) return
+    try {
+      const draft = {
+        addName,
+        addStage,
+        addOutbound,
+        addInbound,
+        // Only persist images that are already uploaded (have a URL)
+        addImages: Object.fromEntries(
+          Object.entries(addImages)
+            .filter(([, v]) => v.url)
+            .map(([k, v]) => [k, { url: v.url }])
+        ),
+      }
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
+      setHasDraft(true)
+    } catch { /* ignore */ }
+  }, [addOpen, addName, addStage, addOutbound, addInbound, addImages])
 
   const today = todayStr()
 
@@ -199,16 +230,41 @@ export default function InternalPromotions() {
 
   const availableCreators = activeCreators.filter(ac => !creators.find(c => c.creator_name === ac.name))
 
-  function openAdd() {
+  function clearDraft() {
+    try { localStorage.removeItem(DRAFT_KEY) } catch { /* ignore */ }
+    setHasDraft(false)
+  }
+
+  function openAdd(resume = false) {
+    setAddError('')
+    setImageErrors({})
+    setImageLoading({})
+    setImageSize({})
+    if (resume) {
+      try {
+        const raw = localStorage.getItem(DRAFT_KEY)
+        if (raw) {
+          const draft = JSON.parse(raw)
+          setAddName(draft.addName ?? '')
+          setAddStage(draft.addStage ?? 1)
+          setAddOutbound(draft.addOutbound ?? {})
+          setAddInbound(draft.addInbound ?? {})
+          // Restore uploaded images (no File object — URL only)
+          const imgs: Record<number, { file: File; url: string }> = {}
+          for (const [k, v] of Object.entries(draft.addImages ?? {})) {
+            imgs[Number(k)] = { file: new File([], 'restored.jpg'), url: (v as { url: string }).url }
+          }
+          setAddImages(imgs)
+          setAddOpen(true)
+          return
+        }
+      } catch { /* ignore */ }
+    }
     setAddName('')
     setAddOutbound({})
     setAddInbound({})
     setAddImages({})
     setAddStage(1)
-    setAddError('')
-    setImageErrors({})
-    setImageLoading({})
-    setImageSize({})
     setAddOpen(true)
   }
 
@@ -335,6 +391,7 @@ export default function InternalPromotions() {
       })
       const json = await res.json()
       if (json.error) throw new Error(json.error)
+      clearDraft()
       setAddOpen(false)
       await load()
     } catch (e) {
@@ -384,7 +441,12 @@ export default function InternalPromotions() {
               {v === 'board' ? 'Task Board' : v === 'calendar' ? '7-Day Calendar' : 'Pairings'}
             </button>
           ))}
-          <button onClick={openAdd} style={{ padding: '7px 16px', borderRadius: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer', background: '#22c55e', color: '#000', border: 'none' }}>
+          {hasDraft && (
+            <button onClick={() => openAdd(true)} style={{ padding: '7px 16px', borderRadius: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer', background: '#f59e0b', color: '#000', border: 'none' }}>
+              ↩ Resume Draft
+            </button>
+          )}
+          <button onClick={() => openAdd(false)} style={{ padding: '7px 16px', borderRadius: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer', background: '#22c55e', color: '#000', border: 'none' }}>
             + Add Creator
           </button>
         </div>
