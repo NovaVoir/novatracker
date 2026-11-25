@@ -106,8 +106,28 @@ export default function InternalPromotions() {
   const [activeCreators, setActiveCreators] = useState<Array<{ name: string; color: string }>>([])
   const [loading, setLoading]     = useState(true)
 
+  // Feminine palette — assigned by rota position, ignoring whatever is in the DB
+  const FEMININE_PALETTE = [
+    '#f43f5e', // rose
+    '#ec4899', // pink
+    '#d946ef', // fuchsia
+    '#a855f7', // purple
+    '#c084fc', // lavender
+    '#fb7185', // coral-pink
+    '#f97316', // peach-orange
+    '#facc15', // gold
+    '#34d399', // mint
+    '#22d3ee', // cyan
+    '#818cf8', // indigo-lilac
+    '#e879f9', // orchid
+  ]
   function creatorColour(name: string): string {
-    return activeCreators.find(c => c.name === name)?.color ?? MODEL_COLORS[name] ?? '#6366f1'
+    const idx = activeCreators.findIndex(c => c.name === name)
+    if (idx >= 0) return FEMININE_PALETTE[idx % FEMININE_PALETTE.length]
+    // Fallback for names not yet in activeCreators
+    const fallbackIdx = creators.findIndex(c => c.creator_name === name)
+    if (fallbackIdx >= 0) return FEMININE_PALETTE[fallbackIdx % FEMININE_PALETTE.length]
+    return '#6366f1'
   }
   const [lightbox, setLightbox]   = useState<string | null>(null)
   const [copied, setCopied]       = useState<string | null>(null)
@@ -552,39 +572,63 @@ export default function InternalPromotions() {
 
       {/* ── 7-Day Calendar ──────────────────────────────────────────────────── */}
       {!loading && view === 'calendar' && N > 0 && (
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 600 }}>
-            <thead>
-              <tr>
-                <th style={{ width: 130, textAlign: 'left', fontSize: 12, color: '#555', paddingBottom: 10, borderBottom: '1px solid #1e1e1e' }}>Creator</th>
-                {Array.from({ length: 7 }).map((_, i) => {
-                  const date = addDays(today, i)
-                  return (
-                    <th key={i} style={{ textAlign: 'center', fontSize: 12, color: i === 0 ? '#6366f1' : '#555', paddingBottom: 10, borderBottom: '1px solid #1e1e1e', fontWeight: i === 0 ? 700 : 400 }}>
-                      {fmtDate(date)}{i === 0 ? ' (today)' : ''}
-                    </th>
-                  )
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {creators.map((cr, i) => (
-                <tr key={cr.creator_name}>
-                  <td style={{ padding: '10px 0', borderBottom: '1px solid #111', fontSize: 13, fontWeight: 600, color: creatorColour(cr.creator_name) }}>{cr.creator_name}</td>
-                  {Array.from({ length: 7 }).map((_, offset) => {
-                    const date     = addDays(today, offset)
-                    const dOffset  = dayOffset(date)
-                    const promoted = getPromotion(creators, i, dOffset)
-                    return (
-                      <td key={offset} style={{ textAlign: 'center', padding: '10px 4px', borderBottom: '1px solid #111' }}>
-                        <span style={{ fontSize: 13, fontWeight: 500, color: creatorColour(promoted), padding: '3px 8px', background: `${creatorColour(promoted)}18`, borderRadius: 4, display: 'inline-block' }}>{promoted}</span>
-                      </td>
-                    )
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 8, minWidth: 700 }}>
+          {Array.from({ length: 7 }).map((_, di) => {
+            const date    = addDays(today, di)
+            const dOff    = dayOffset(date)
+            const isToday = di === 0
+            const dow     = new Date(date + 'T12:00:00Z').getUTCDay()
+            const dayName = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dow]
+            const dayNum  = new Date(date + 'T12:00:00Z').getUTCDate()
+            const mon     = new Date(date + 'T12:00:00Z').toLocaleDateString('en-GB', { month: 'short' })
+
+            const promos = creators.map((cr, i) => ({
+              promoter: cr.creator_name,
+              promoted: getPromotion(creators, i, dOff),
+              mmDay:    isMmDay(cr.mm_schedule, date),
+            }))
+
+            return (
+              <div key={date} style={{
+                background: isToday ? '#12122a' : '#0d0d0d',
+                border: `1px solid ${isToday ? '#6366f1' : '#1e1e1e'}`,
+                borderRadius: 10,
+                overflow: 'hidden',
+              }}>
+                {/* Day header */}
+                <div style={{
+                  padding: '8px 10px',
+                  background: isToday ? '#6366f1' : '#141414',
+                  borderBottom: `1px solid ${isToday ? '#818cf8' : '#1e1e1e'}`,
+                  textAlign: 'center',
+                }}>
+                  <div style={{ fontSize: 10, fontWeight: 700, color: isToday ? '#fff' : '#555', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{dayName}</div>
+                  <div style={{ fontSize: 20, fontWeight: 800, color: isToday ? '#fff' : '#888', lineHeight: 1.2 }}>{dayNum}</div>
+                  <div style={{ fontSize: 10, color: isToday ? '#c7d2fe' : '#444' }}>{mon}</div>
+                </div>
+
+                {/* Promotions */}
+                <div style={{ padding: '8px 6px', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {promos.map(p => (
+                    <div key={p.promoter} style={{
+                      padding: '6px 8px',
+                      borderRadius: 6,
+                      background: `${creatorColour(p.promoter)}12`,
+                      borderLeft: `3px solid ${creatorColour(p.promoter)}`,
+                    }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: creatorColour(p.promoter) }}>{p.promoter}</div>
+                      <div style={{ fontSize: 10, color: '#666', marginTop: 1 }}>
+                        promotes <span style={{ color: creatorColour(p.promoted), fontWeight: 600 }}>{p.promoted}</span>
+                      </div>
+                      {p.mmDay && (
+                        <div style={{ fontSize: 9, color: '#f59e0b', marginTop: 3, fontWeight: 600 }}>✉ MM day</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )
+          })}
         </div>
       )}
 
