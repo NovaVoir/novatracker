@@ -124,6 +124,7 @@ export default function InternalPromotions() {
   const [addError, setAddError]       = useState('')
   const [imageErrors, setImageErrors] = useState<Record<number, string>>({})
   const [imageLoading, setImageLoading] = useState<Record<number, boolean>>({})
+  const [imageSize, setImageSize] = useState<Record<number, string>>({})
   const fileRefs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)]
 
   const today = todayStr()
@@ -207,6 +208,7 @@ export default function InternalPromotions() {
     setAddError('')
     setImageErrors({})
     setImageLoading({})
+    setImageSize({})
     setAddOpen(true)
   }
 
@@ -260,7 +262,12 @@ export default function InternalPromotions() {
     setImageErrors(prev => ({ ...prev, [idx]: '' }))
     try {
       const blob = await compressImage(file)
-      const compressed = new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' })
+      const sizeMB = (blob.size / 1024 / 1024).toFixed(2)
+      setImageSize(prev => ({ ...prev, [idx]: `${sizeMB}MB` }))
+      if (blob.size > 4 * 1024 * 1024) {
+        throw new Error(`Compressed size ${sizeMB}MB is still too large. Try a smaller image.`)
+      }
+      const compressed = new File([blob], 'promo.jpg', { type: 'image/jpeg' })
 
       const form = new FormData()
       form.append('file', compressed)
@@ -268,7 +275,11 @@ export default function InternalPromotions() {
       const res  = await fetch('/api/upload-photo', { method: 'POST', body: form })
       const text = await res.text()
       let json: { url?: string; error?: string }
-      try { json = JSON.parse(text) } catch { throw new Error(text.slice(0, 150)) }
+      try {
+        json = JSON.parse(text)
+      } catch {
+        throw new Error(`Server error (HTTP ${res.status}): ${text.slice(0, 200) || '(empty response — file may still be too large)'}`)
+      }
       if (json.url) {
         setAddImages(prev => ({ ...prev, [idx]: { file: compressed, url: json.url! } }))
       } else {
@@ -636,7 +647,7 @@ export default function InternalPromotions() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                       {imageLoading[idx] ? (
                         <div style={{ flex: 1, padding: '24px 0', background: '#1a1a1a', border: '1px dashed #333', borderRadius: 8, color: '#6366f1', fontSize: 13, textAlign: 'center' }}>
-                          Uploading…
+                          Uploading{imageSize[idx] ? ` (${imageSize[idx]})` : '…'}
                         </div>
                       ) : addImages[idx] ? (
                         <>
