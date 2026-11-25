@@ -608,21 +608,37 @@ export default function InternalPromotions() {
                 </div>
 
                 {/* Promotions */}
-                <div style={{ padding: '8px 6px', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div style={{ padding: '8px 6px', display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {promos.map(p => (
-                    <div key={p.promoter} style={{
-                      padding: '6px 8px',
-                      borderRadius: 6,
-                      background: `${creatorColour(p.promoter)}12`,
-                      borderLeft: `3px solid ${creatorColour(p.promoter)}`,
-                    }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: creatorColour(p.promoter) }}>{p.promoter}</div>
-                      <div style={{ fontSize: 10, color: '#666', marginTop: 1 }}>
-                        promotes <span style={{ color: creatorColour(p.promoted), fontWeight: 600 }}>{p.promoted}</span>
+                    <div key={p.promoter} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+
+                      {/* Feed post card — always shown */}
+                      <div style={{
+                        padding: '5px 8px',
+                        borderRadius: 5,
+                        background: '#6366f114',
+                        borderLeft: '3px solid #6366f1',
+                      }}>
+                        <div style={{ fontSize: 9, fontWeight: 800, color: '#6366f1', letterSpacing: '0.07em', textTransform: 'uppercase', marginBottom: 2 }}>Feed Post</div>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: creatorColour(p.promoter) }}>{p.promoter}</div>
+                        <div style={{ fontSize: 10, color: '#555', marginTop: 1 }}>
+                          → <span style={{ color: creatorColour(p.promoted), fontWeight: 600 }}>{p.promoted}</span>
+                        </div>
                       </div>
+
+                      {/* Mass message card — only on MM days */}
                       {p.mmDay && (
-                        <div style={{ fontSize: 9, color: '#f59e0b', marginTop: 3, fontWeight: 600 }}>✉ MM day</div>
+                        <div style={{
+                          padding: '5px 8px',
+                          borderRadius: 5,
+                          background: '#f59e0b14',
+                          borderLeft: '3px solid #f59e0b',
+                        }}>
+                          <div style={{ fontSize: 9, fontWeight: 800, color: '#f59e0b', letterSpacing: '0.07em', textTransform: 'uppercase', marginBottom: 2 }}>Mass Message</div>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: creatorColour(p.promoter) }}>{p.promoter}</div>
+                        </div>
                       )}
+
                     </div>
                   ))}
                 </div>
