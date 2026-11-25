@@ -224,17 +224,7 @@ export default function InternalPromotions() {
     return [1, 2, 3].every(i => addImages[i])
   }
 
-  async function compressImage(file: File): Promise<Blob> {
-    // Convert HEIC/HEIF to JPEG in the browser first
-    let source: Blob = file
-    const isHeic = file.type === 'image/heic' || file.type === 'image/heif' ||
-      file.name.toLowerCase().endsWith('.heic') || file.name.toLowerCase().endsWith('.heif')
-    if (isHeic) {
-      const heic2any = (await import('heic2any')).default
-      const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.85 })
-      source = Array.isArray(converted) ? converted[0] : converted
-    }
-
+  async function canvasCompress(source: Blob): Promise<Blob> {
     return new Promise((resolve, reject) => {
       const img = new Image()
       const url = URL.createObjectURL(source)
@@ -252,7 +242,7 @@ export default function InternalPromotions() {
         canvas.height = height
         canvas.getContext('2d')!.drawImage(img, 0, 0, width, height)
         canvas.toBlob(blob => {
-          if (!blob) { reject(new Error('Canvas encoding failed — try saving the image as JPEG first')); return }
+          if (!blob) { reject(new Error('__canvas_failed__')); return }
           if (blob.size > 2 * 1024 * 1024) {
             canvas.toBlob(b2 => resolve(b2 ?? blob), 'image/jpeg', 0.5)
           } else {
@@ -260,12 +250,33 @@ export default function InternalPromotions() {
           }
         }, 'image/jpeg', 0.72)
       }
-      img.onerror = () => {
-        URL.revokeObjectURL(url)
-        reject(new Error('Could not read image. Save it as JPEG/PNG first and try again.'))
-      }
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('__canvas_failed__')) }
       img.src = url
     })
+  }
+
+  async function compressImage(file: File): Promise<Blob> {
+    // First try canvas directly (works for JPEG/PNG/WebP)
+    try {
+      return await canvasCompress(file)
+    } catch (e) {
+      if ((e as Error).message !== '__canvas_failed__') throw e
+    }
+
+    // Canvas failed — could be HEIC with wrong extension. Try heic2any unconditionally.
+    try {
+      const heic2any = (await import('heic2any')).default
+      const result   = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.85 })
+      const jpeg     = Array.isArray(result) ? result[0] : result
+      // Now canvas-compress the converted JPEG
+      try {
+        return await canvasCompress(jpeg)
+      } catch {
+        return jpeg // already JPEG, return as-is if canvas still fails
+      }
+    } catch {
+      throw new Error('Could not read image format. Try right-clicking the image and saving it as JPEG, then upload that file.')
+    }
   }
 
   async function handleImageUpload(idx: number, file: File) {
