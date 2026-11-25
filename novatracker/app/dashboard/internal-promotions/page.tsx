@@ -192,6 +192,19 @@ export default function InternalPromotions() {
   const [hasDraft, setHasDraft]   = useState(false)
   const fileRefs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)]
 
+  // Edit creator modal state
+  const [editCreator, setEditCreator]           = useState<RotaCreator | null>(null)
+  const [editTone, setEditTone]                 = useState('')
+  const [editMmSchedule, setEditMmSchedule]     = useState<'MWF' | 'TTS'>('MWF')
+  const [editOutbound, setEditOutbound]         = useState<Record<string, string>>({})
+  const [editInbound, setEditInbound]           = useState<Record<string, string>>({})
+  const [editImages, setEditImages]             = useState<Record<number, { url: string }>>({})
+  const [editLoading, setEditLoading]           = useState(false)
+  const [editError, setEditError]               = useState('')
+  const [editImageLoading, setEditImageLoading] = useState<Record<number, boolean>>({})
+  const [editImageErrors, setEditImageErrors]   = useState<Record<number, string>>({})
+  const editFileRefs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)]
+
   // Check for a saved draft on mount
   useEffect(() => {
     try {
@@ -312,6 +325,108 @@ export default function InternalPromotions() {
       a.click()
       URL.revokeObjectURL(a.href)
     } catch { /* ignore */ }
+  }
+
+  // ── Edit creator modal ───────────────────────────────────────────────────────
+
+  function openEdit(cr: RotaCreator) {
+    setEditCreator(cr)
+    setEditTone(cr.tone ?? 'A')
+    setEditMmSchedule(cr.mm_schedule)
+    const ob: Record<string, string> = {}
+    creators.forEach(other => {
+      if (other.creator_name === cr.creator_name) return
+      const p = pairings.find(p => p.promoter === cr.creator_name && p.promoted === other.creator_name)
+      ob[other.creator_name] = p?.tracking_link ?? ''
+    })
+    setEditOutbound(ob)
+    const ib: Record<string, string> = {}
+    creators.forEach(other => {
+      if (other.creator_name === cr.creator_name) return
+      const p = pairings.find(p => p.promoter === other.creator_name && p.promoted === cr.creator_name)
+      ib[other.creator_name] = p?.tracking_link ?? ''
+    })
+    setEditInbound(ib)
+    const imgs: Record<number, { url: string }> = {}
+    ;[1, 2, 3].forEach(idx => {
+      const img = images.find(i => i.creator_name === cr.creator_name && i.image_index === idx)
+      if (img) imgs[idx] = { url: img.image_url }
+    })
+    setEditImages(imgs)
+    setEditError('')
+    setEditImageErrors({})
+  }
+
+  async function handleEditImageUpload(idx: number, file: File) {
+    if (!editCreator) return
+    setEditImageLoading(prev => ({ ...prev, [idx]: true }))
+    setEditImageErrors(prev => ({ ...prev, [idx]: '' }))
+    try {
+      const compressed = await compressImage(file)
+      const form = new FormData()
+      form.append('file', compressed, `edit-${Date.now()}.jpg`)
+      form.append('modelName', editCreator.creator_name)
+      const res = await fetch('/api/upload-photo', { method: 'POST', body: form })
+      if (!res.ok) {
+        const txt = await res.text()
+        throw new Error(`HTTP ${res.status}: ${txt.slice(0, 120)}`)
+      }
+      const { url, error } = await res.json()
+      if (error) throw new Error(error)
+      setEditImages(prev => ({ ...prev, [idx]: { url } }))
+    } catch (e) {
+      setEditImageErrors(prev => ({ ...prev, [idx]: (e as Error).message }))
+    } finally {
+      setEditImageLoading(prev => ({ ...prev, [idx]: false }))
+    }
+  }
+
+  async function saveEdit() {
+    if (!editCreator) return
+    setEditLoading(true)
+    setEditError('')
+    try {
+      const rotaRes = await fetch('/api/promotions/rota', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ creator_name: editCreator.creator_name, tone: editTone, mm_schedule: editMmSchedule }),
+      })
+      if (!rotaRes.ok) throw new Error('Failed to update creator settings')
+
+      for (const [promoted, link] of Object.entries(editOutbound)) {
+        if (!link) continue
+        await fetch('/api/promotions/rota', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ promoter: editCreator.creator_name, promoted, tracking_link: link }),
+        })
+      }
+
+      for (const [promoter, link] of Object.entries(editInbound)) {
+        if (!link) continue
+        await fetch('/api/promotions/rota', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ promoter, promoted: editCreator.creator_name, tracking_link: link }),
+        })
+      }
+
+      for (const [idxStr, img] of Object.entries(editImages)) {
+        const idx = parseInt(idxStr)
+        await fetch('/api/promotions/images', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ creator_name: editCreator.creator_name, image_index: idx, image_url: img.url }),
+        })
+      }
+
+      await load()
+      setEditCreator(null)
+    } catch (e) {
+      setEditError((e as Error).message)
+    } finally {
+      setEditLoading(false)
+    }
   }
 
   // ── Add creator modal ────────────────────────────────────────────────────────
@@ -584,6 +699,10 @@ export default function InternalPromotions() {
                   {row.mmToday && (
                     <span style={{ fontSize: 11, fontWeight: 700, background: '#f59e0b18', color: '#f59e0b', border: '1px solid #f59e0b44', borderRadius: 20, padding: '3px 10px' }}>MM Day</span>
                   )}
+                  <button onClick={() => openEdit(creators.find(c => c.creator_name === row.promoter)!)}
+                    style={{ fontSize: 11, padding: '3px 10px', background: '#1a1a1a', border: '1px solid #333', borderRadius: 4, color: '#888', cursor: 'pointer' }}>
+                    Edit
+                  </button>
                 </div>
               </div>
 
@@ -789,6 +908,120 @@ export default function InternalPromotions() {
 
       {/* ── Lightbox ────────────────────────────────────────────────────────── */}
       {lightbox && <Lightbox url={lightbox} onClose={() => setLightbox(null)} />}
+
+      {/* ── Edit Creator Modal ──────────────────────────────────────────────── */}
+      {editCreator && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 9000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <div style={{ background: '#0d0d0d', border: '1px solid #2a2a2a', borderRadius: 12, width: '100%', maxWidth: 560, maxHeight: '90vh', overflowY: 'auto', padding: 28 }}>
+            <div style={{ display: 'flex', alignItems: 'center', marginBottom: 24 }}>
+              <h2 style={{ flex: 1, margin: 0, fontSize: 18, fontWeight: 800, color: creatorColour(editCreator.creator_name) }}>Edit — {editCreator.creator_name}</h2>
+              <button onClick={() => setEditCreator(null)} style={{ background: 'none', border: 'none', color: '#555', fontSize: 20, cursor: 'pointer', lineHeight: 1 }}>✕</button>
+            </div>
+
+            {/* MM Schedule */}
+            <div style={{ marginBottom: 20 }}>
+              <label style={{ fontSize: 12, color: '#888', display: 'block', marginBottom: 8 }}>MM Schedule</label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {(['MWF', 'TTS'] as const).map(s => (
+                  <button key={s} onClick={() => setEditMmSchedule(s)}
+                    style={{ flex: 1, padding: '8px 0', borderRadius: 6, border: `1px solid ${editMmSchedule === s ? '#6366f1' : '#2a2a2a'}`, background: editMmSchedule === s ? '#6366f118' : '#1a1a1a', color: editMmSchedule === s ? '#a5b4fc' : '#777', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
+                    {s === 'MWF' ? 'Mon / Wed / Fri' : 'Tue / Thu / Sat'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Tone */}
+            <div style={{ marginBottom: 20 }}>
+              <label style={{ fontSize: 12, color: '#888', display: 'block', marginBottom: 8 }}>Tone profile</label>
+              {[
+                { value: 'A', label: 'Soft',    desc: 'warm, reserved, genuine' },
+                { value: 'B', label: 'Bubbly',  desc: 'expressive, enthusiastic, emoji-heavy' },
+                { value: 'C', label: 'Playful', desc: 'casual, brief, lighthearted' },
+                { value: 'D', label: 'Sweet',   desc: 'warm, conversational, affectionate' },
+                { value: 'E', label: 'Cool',    desc: 'understated, confident, minimal' },
+              ].map(opt => (
+                <label key={opt.value} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', marginBottom: 6, borderRadius: 6, cursor: 'pointer', background: editTone === opt.value ? '#6366f118' : '#1a1a1a', border: `1px solid ${editTone === opt.value ? '#6366f1' : '#2a2a2a'}` }}>
+                  <input type="radio" name="editTone" value={opt.value} checked={editTone === opt.value} onChange={() => setEditTone(opt.value)} style={{ accentColor: '#6366f1' }} />
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: editTone === opt.value ? '#a5b4fc' : '#ccc' }}>{opt.label}</div>
+                    <div style={{ fontSize: 11, color: '#555' }}>{opt.desc}</div>
+                  </div>
+                </label>
+              ))}
+            </div>
+
+            {/* Outbound links */}
+            {creators.filter(c => c.creator_name !== editCreator.creator_name).length > 0 && (
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ fontSize: 12, color: '#888', display: 'block', marginBottom: 8 }}>Outbound tracking links <span style={{ color: '#444' }}>(you promote them)</span></label>
+                {creators.filter(c => c.creator_name !== editCreator.creator_name).map(other => (
+                  <div key={other.creator_name} style={{ marginBottom: 8 }}>
+                    <div style={{ fontSize: 11, color: '#666', marginBottom: 4 }}>{other.creator_name}</div>
+                    <input value={editOutbound[other.creator_name] ?? ''} onChange={e => setEditOutbound(prev => ({ ...prev, [other.creator_name]: e.target.value }))}
+                      placeholder="https://onlyfans.com/..."
+                      style={{ width: '100%', padding: '8px 10px', background: '#111', border: '1px solid #2a2a2a', borderRadius: 6, color: '#fff', fontSize: 12, boxSizing: 'border-box' }} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Inbound links */}
+            {creators.filter(c => c.creator_name !== editCreator.creator_name).length > 0 && (
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ fontSize: 12, color: '#888', display: 'block', marginBottom: 8 }}>Inbound tracking links <span style={{ color: '#444' }}>(they promote you)</span></label>
+                {creators.filter(c => c.creator_name !== editCreator.creator_name).map(other => (
+                  <div key={other.creator_name} style={{ marginBottom: 8 }}>
+                    <div style={{ fontSize: 11, color: '#666', marginBottom: 4 }}>{other.creator_name} → {editCreator.creator_name}</div>
+                    <input value={editInbound[other.creator_name] ?? ''} onChange={e => setEditInbound(prev => ({ ...prev, [other.creator_name]: e.target.value }))}
+                      placeholder="https://onlyfans.com/..."
+                      style={{ width: '100%', padding: '8px 10px', background: '#111', border: '1px solid #2a2a2a', borderRadius: 6, color: '#fff', fontSize: 12, boxSizing: 'border-box' }} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Images */}
+            <div style={{ marginBottom: 24 }}>
+              <label style={{ fontSize: 12, color: '#888', display: 'block', marginBottom: 8 }}>Promo images</label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+                {[1, 2, 3].map(idx => (
+                  <div key={idx}>
+                    <input type="file" accept="image/*,image/heic,image/heif" ref={editFileRefs[idx - 1]} style={{ display: 'none' }}
+                      onChange={e => { const f = e.target.files?.[0]; if (f) handleEditImageUpload(idx, f) }} />
+                    {editImages[idx] ? (
+                      <div style={{ position: 'relative' }}>
+                        <img src={editImages[idx].url} alt="" style={{ width: '100%', aspectRatio: '1', objectFit: 'cover', borderRadius: 8, border: '1px solid #333' }} />
+                        <button onClick={() => editFileRefs[idx - 1].current?.click()}
+                          style={{ position: 'absolute', bottom: 6, right: 6, fontSize: 10, padding: '3px 8px', background: 'rgba(0,0,0,0.75)', border: '1px solid #444', borderRadius: 4, color: '#ccc', cursor: 'pointer' }}>
+                          Replace
+                        </button>
+                      </div>
+                    ) : (
+                      <button onClick={() => editFileRefs[idx - 1].current?.click()} disabled={editImageLoading[idx]}
+                        style={{ width: '100%', aspectRatio: '1', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#1a1a1a', border: '1px dashed #2a2a2a', borderRadius: 8, cursor: 'pointer', color: '#555', fontSize: 11 }}>
+                        {editImageLoading[idx] ? 'Uploading…' : `Image ${idx}`}
+                      </button>
+                    )}
+                    {editImageLoading[idx] && <div style={{ fontSize: 10, color: '#6366f1', marginTop: 4, textAlign: 'center' }}>Uploading…</div>}
+                    {editImageErrors[idx] && <div style={{ fontSize: 10, color: '#ef4444', marginTop: 4 }}>{editImageErrors[idx]}</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {editError && <div style={{ marginBottom: 12, padding: '8px 12px', background: '#ef444418', border: '1px solid #ef444433', borderRadius: 6, fontSize: 12, color: '#ef4444' }}>{editError}</div>}
+
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button onClick={() => setEditCreator(null)} style={{ flex: 1, padding: '10px 0', background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 7, color: '#777', fontWeight: 600, fontSize: 14, cursor: 'pointer' }}>Cancel</button>
+              <button onClick={saveEdit} disabled={editLoading}
+                style={{ flex: 2, padding: '10px 0', background: editLoading ? '#1e2048' : '#6366f1', border: 'none', borderRadius: 7, color: '#fff', fontWeight: 700, fontSize: 14, cursor: editLoading ? 'not-allowed' : 'pointer' }}>
+                {editLoading ? 'Saving…' : 'Save changes'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Add Creator Modal ───────────────────────────────────────────────── */}
       {addOpen && (

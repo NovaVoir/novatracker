@@ -67,3 +67,19 @@ export async function PATCH(req: NextRequest) {
   if (error) return Response.json({ error: error.message }, { status: 500 })
   return Response.json({ ok: true })
 }
+
+export async function PUT(req: NextRequest) {
+  const sb   = getSupabase()
+  const body = await req.json() as {
+    creator_name: string
+    mm_schedule?: 'MWF' | 'TTS'
+    tone?: string
+  }
+  const updates: Record<string, unknown> = {}
+  if (body.mm_schedule) updates.mm_schedule = body.mm_schedule
+  if (body.tone)        updates.tone        = body.tone
+  if (Object.keys(updates).length === 0) return Response.json({ ok: true })
+  const { error } = await sb.from('promotions_rota').update(updates).eq('creator_name', body.creator_name)
+  if (error) return Response.json({ error: error.message }, { status: 500 })
+  return Response.json({ ok: true })
+}
