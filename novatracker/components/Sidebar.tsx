@@ -172,18 +172,6 @@ const navSections = [
     heading: 'Operations',
     items: [
       {
-        href: '/dashboard/internal-swaps',
-        label: 'Internal Swaps',
-        icon: (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="17 1 21 5 17 9" />
-            <path d="M3 11V9a4 4 0 0 1 4-4h14" />
-            <polyline points="7 23 3 19 7 15" />
-            <path d="M21 13v2a4 4 0 0 1-4 4H3" />
-          </svg>
-        ),
-      },
-      {
         href: '/dashboard/gg-selling',
         label: 'GG Selling',
         icon: (
@@ -218,6 +206,19 @@ const navSections = [
         icon: (
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M4 4l16 16M4 20L20 4" />
+          </svg>
+        ),
+      },
+      {
+        href: '/dashboard/internal-promotions',
+        label: 'Internal Promotions',
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="8" cy="12" r="3" />
+            <circle cx="16" cy="8" r="3" />
+            <circle cx="16" cy="16" r="3" />
+            <line x1="10.5" y1="10.5" x2="13.5" y2="9.5" />
+            <line x1="10.5" y1="13.5" x2="13.5" y2="14.5" />
           </svg>
         ),
       },
@@ -285,9 +286,7 @@ export default function Sidebar() {
         setUsername(d.user?.username ?? null)
         const userRole = d.user?.role ?? 'admin'
         setRole(userRole)
-        if (userRole === 'swaps' && pathname === '/dashboard') {
-          router.replace('/dashboard/internal-swaps')
-        }
+
         if (userRole === 'manager') {
           const MANAGER_ALLOWED = [
             '/dashboard/chatter-resources',
@@ -346,12 +345,6 @@ export default function Sidebar() {
                   item.href === '/dashboard/fansly-onboarding' ||
                   item.href === '/dashboard/chatter-resources'
                 )
-              : role === 'swaps'
-              ? section.items.filter(item =>
-                  item.href === '/dashboard/internal-swaps' ||
-                  item.href === '/dashboard/recruitment' ||
-                  item.href === '/dashboard/x-operations'
-                )
               : role === 'manager'
               ? section.items.filter(item =>
                   item.href === '/dashboard/chatter-resources' ||
@@ -361,7 +354,7 @@ export default function Sidebar() {
                   item.href === '/dashboard/fansly-launch-hub' ||
                   item.href === '/dashboard/models'
                 )
-              : section.items.filter(item => !(item as { adminOnly?: boolean }).adminOnly || role !== 'swaps'),
+              : section.items.filter(item => !(item as { adminOnly?: boolean }).adminOnly),
           }))
           .filter(section => section.items.length > 0)
           .map((section, si, arr) => (
