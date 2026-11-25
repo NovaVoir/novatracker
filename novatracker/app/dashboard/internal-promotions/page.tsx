@@ -222,17 +222,48 @@ export default function InternalPromotions() {
     return [1, 2, 3].every(i => addImages[i])
   }
 
+  async function compressImage(file: File): Promise<File> {
+    return new Promise((resolve) => {
+      const img = new Image()
+      const url = URL.createObjectURL(file)
+      img.onload = () => {
+        URL.revokeObjectURL(url)
+        const canvas = document.createElement('canvas')
+        let { width, height } = img
+        const maxDim = 1920
+        if (width > maxDim || height > maxDim) {
+          const scale = maxDim / Math.max(width, height)
+          width = Math.round(width * scale)
+          height = Math.round(height * scale)
+        }
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')!
+        ctx.drawImage(img, 0, 0, width, height)
+        canvas.toBlob(blob => {
+          if (!blob) { resolve(file); return }
+          resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }))
+        }, 'image/jpeg', 0.85)
+      }
+      img.onerror = () => { URL.revokeObjectURL(url); resolve(file) }
+      img.src = url
+    })
+  }
+
   async function handleImageUpload(idx: number, file: File) {
     setImageLoading(prev => ({ ...prev, [idx]: true }))
     setImageErrors(prev => ({ ...prev, [idx]: '' }))
     try {
+      const compressed = await compressImage(file)
       const form = new FormData()
-      form.append('file', file)
+      form.append('file', compressed)
       form.append('modelName', addName || 'promo')
       const res = await fetch('/api/upload-photo', { method: 'POST', body: form })
-      const json = await res.json()
+      const text = await res.text()
+      let json: { url?: string; error?: string }
+      try { json = JSON.parse(text) } catch { throw new Error(text.slice(0, 120)) }
       if (json.url) {
-        setAddImages(prev => ({ ...prev, [idx]: { file, url: json.url } }))
+        setAddImages(prev => ({ ...prev, [idx]: { file: compressed, url: json.url! } }))
       } else {
         setImageErrors(prev => ({ ...prev, [idx]: json.error ?? 'Upload failed' }))
       }
