@@ -3,23 +3,6 @@ import { getSupabaseAdmin as getSupabase } from '@/lib/supabase'
 
 export const runtime = 'nodejs'
 
-// GET: generate a signed upload URL so the browser can PUT directly to Supabase
-// (bypasses Vercel's 4.5MB serverless body limit)
-export async function GET(request: NextRequest) {
-  const sb       = getSupabase()
-  const filename = request.nextUrl.searchParams.get('filename') ?? 'upload.jpg'
-  const model    = request.nextUrl.searchParams.get('model') ?? 'model'
-
-  const safeName = model.replace(/[^a-z0-9]/gi, '-').toLowerCase()
-  const ext      = filename.split('.').pop()?.toLowerCase() ?? 'jpg'
-  const path     = `${safeName}-${Date.now()}.${ext}`
-
-  const { data, error } = await sb.storage.from('model-photos').createSignedUploadUrl(path)
-  if (error || !data) return Response.json({ error: error?.message ?? 'Failed to create upload URL' }, { status: 500 })
-
-  const { data: { publicUrl } } = sb.storage.from('model-photos').getPublicUrl(path)
-  return Response.json({ signedUrl: data.signedUrl, path, publicUrl })
-}
 
 export async function POST(request: NextRequest) {
   const sb = getSupabase()

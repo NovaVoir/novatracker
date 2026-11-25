@@ -222,7 +222,7 @@ export default function InternalPromotions() {
     return [1, 2, 3].every(i => addImages[i])
   }
 
-  async function compressImage(file: File): Promise<File> {
+  async function compressImage(file: File): Promise<Blob> {
     return new Promise((resolve) => {
       const img = new Image()
       const url = URL.createObjectURL(file)
@@ -230,20 +230,25 @@ export default function InternalPromotions() {
         URL.revokeObjectURL(url)
         const canvas = document.createElement('canvas')
         let { width, height } = img
-        const maxDim = 1920
+        // Max 1200px — plenty for lightbox, guaranteed small file
+        const maxDim = 1200
         if (width > maxDim || height > maxDim) {
           const scale = maxDim / Math.max(width, height)
-          width = Math.round(width * scale)
+          width  = Math.round(width * scale)
           height = Math.round(height * scale)
         }
-        canvas.width = width
+        canvas.width  = width
         canvas.height = height
-        const ctx = canvas.getContext('2d')!
-        ctx.drawImage(img, 0, 0, width, height)
+        canvas.getContext('2d')!.drawImage(img, 0, 0, width, height)
         canvas.toBlob(blob => {
           if (!blob) { resolve(file); return }
-          resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }))
-        }, 'image/jpeg', 0.85)
+          // If still large, compress harder
+          if (blob.size > 2 * 1024 * 1024) {
+            canvas.toBlob(b2 => resolve(b2 ?? blob), 'image/jpeg', 0.5)
+          } else {
+            resolve(blob)
+          }
+        }, 'image/jpeg', 0.72)
       }
       img.onerror = () => { URL.revokeObjectURL(url); resolve(file) }
       img.src = url
@@ -254,26 +259,23 @@ export default function InternalPromotions() {
     setImageLoading(prev => ({ ...prev, [idx]: true }))
     setImageErrors(prev => ({ ...prev, [idx]: '' }))
     try {
-      // Compress first (canvas → JPEG, max 1920px)
-      const compressed = await compressImage(file)
+      const blob = await compressImage(file)
+      const compressed = new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' })
 
-      // Get a signed upload URL — browser will PUT directly to Supabase,
-      // bypassing Vercel's 4.5MB serverless body limit entirely
-      const urlRes  = await fetch(`/api/upload-photo?filename=${encodeURIComponent(compressed.name)}&model=${encodeURIComponent(addName || 'promo')}`)
-      const urlJson = await urlRes.json() as { signedUrl?: string; publicUrl?: string; error?: string }
-      if (urlJson.error || !urlJson.signedUrl) throw new Error(urlJson.error ?? 'Could not get upload URL')
-
-      // PUT directly to Supabase storage
-      const uploadRes = await fetch(urlJson.signedUrl, {
-        method: 'PUT',
-        headers: { 'content-type': compressed.type || 'image/jpeg' },
-        body: compressed,
-      })
-      if (!uploadRes.ok) throw new Error(`Storage upload failed (${uploadRes.status})`)
-
-      setAddImages(prev => ({ ...prev, [idx]: { file: compressed, url: urlJson.publicUrl! } }))
+      const form = new FormData()
+      form.append('file', compressed)
+      form.append('modelName', addName || 'promo')
+      const res  = await fetch('/api/upload-photo', { method: 'POST', body: form })
+      const text = await res.text()
+      let json: { url?: string; error?: string }
+      try { json = JSON.parse(text) } catch { throw new Error(text.slice(0, 150)) }
+      if (json.url) {
+        setAddImages(prev => ({ ...prev, [idx]: { file: compressed, url: json.url! } }))
+      } else {
+        throw new Error(json.error ?? 'Upload failed')
+      }
     } catch (e) {
-      setImageErrors(prev => ({ ...prev, [idx]: (e as Error).message ?? 'Upload failed' }))
+      setImageErrors(prev => ({ ...prev, [idx]: (e as Error).message }))
     } finally {
       setImageLoading(prev => ({ ...prev, [idx]: false }))
     }
