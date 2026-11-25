@@ -225,14 +225,23 @@ export default function InternalPromotions() {
   }
 
   async function compressImage(file: File): Promise<Blob> {
-    return new Promise((resolve) => {
+    // Convert HEIC/HEIF to JPEG in the browser first
+    let source: Blob = file
+    const isHeic = file.type === 'image/heic' || file.type === 'image/heif' ||
+      file.name.toLowerCase().endsWith('.heic') || file.name.toLowerCase().endsWith('.heif')
+    if (isHeic) {
+      const heic2any = (await import('heic2any')).default
+      const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.85 })
+      source = Array.isArray(converted) ? converted[0] : converted
+    }
+
+    return new Promise((resolve, reject) => {
       const img = new Image()
-      const url = URL.createObjectURL(file)
+      const url = URL.createObjectURL(source)
       img.onload = () => {
         URL.revokeObjectURL(url)
         const canvas = document.createElement('canvas')
         let { width, height } = img
-        // Max 1200px — plenty for lightbox, guaranteed small file
         const maxDim = 1200
         if (width > maxDim || height > maxDim) {
           const scale = maxDim / Math.max(width, height)
@@ -243,8 +252,7 @@ export default function InternalPromotions() {
         canvas.height = height
         canvas.getContext('2d')!.drawImage(img, 0, 0, width, height)
         canvas.toBlob(blob => {
-          if (!blob) { resolve(file); return }
-          // If still large, compress harder
+          if (!blob) { reject(new Error('Canvas encoding failed — try saving the image as JPEG first')); return }
           if (blob.size > 2 * 1024 * 1024) {
             canvas.toBlob(b2 => resolve(b2 ?? blob), 'image/jpeg', 0.5)
           } else {
@@ -252,7 +260,10 @@ export default function InternalPromotions() {
           }
         }, 'image/jpeg', 0.72)
       }
-      img.onerror = () => { URL.revokeObjectURL(url); resolve(file) }
+      img.onerror = () => {
+        URL.revokeObjectURL(url)
+        reject(new Error('Could not read image. Save it as JPEG/PNG first and try again.'))
+      }
       img.src = url
     })
   }
