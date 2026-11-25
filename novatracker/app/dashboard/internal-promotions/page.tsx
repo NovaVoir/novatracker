@@ -11,6 +11,8 @@ interface RotaCreator {
   mm_schedule: 'MWF' | 'TTS'
   join_date: string
   sort_order: number
+  tone?: string
+  concept_offset?: number
 }
 
 interface Pairing {
@@ -30,6 +32,14 @@ interface Task {
   promoter: string
   feed_post_done: boolean
   mass_message_done: boolean
+}
+
+interface Caption {
+  id: number
+  concept_number: number
+  tone: string
+  format: string
+  template_text: string
 }
 
 // ─── Rota helpers ─────────────────────────────────────────────────────────────
@@ -95,7 +105,39 @@ function Lightbox({ url, onClose }: { url: string; onClose: () => void }) {
   )
 }
 
+// ─── Progress Ring ────────────────────────────────────────────────────────────
+
+function ProgressRing({ completed, total }: { completed: number; total: number }) {
+  const pct  = total === 0 ? 0 : Math.round((completed / total) * 100)
+  const r    = 36
+  const circ = 2 * Math.PI * r
+  const dash = (pct / 100) * circ
+  const done = pct === 100
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: 24 }}>
+      <div style={{ position: 'relative', width: 100, height: 100 }}>
+        <svg width="100" height="100" viewBox="0 0 100 100">
+          <circle cx="50" cy="50" r={r} fill="none" stroke="#1e1e1e" strokeWidth="8" />
+          <circle cx="50" cy="50" r={r} fill="none" stroke={done ? '#22c55e' : '#6366f1'} strokeWidth="8"
+            strokeDasharray={`${dash} ${circ - dash}`} strokeLinecap="round" transform="rotate(-90 50 50)" />
+        </svg>
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <span style={{ fontSize: 20, fontWeight: 800, color: done ? '#22c55e' : '#fff' }}>{pct}%</span>
+        </div>
+      </div>
+      {done && (
+        <div style={{ marginTop: 10, background: '#22c55e18', border: '1px solid #22c55e44', borderRadius: 8, padding: '8px 20px', color: '#22c55e', fontWeight: 700, fontSize: 14 }}>
+          ✓ All posts scheduled for today
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── Main page ────────────────────────────────────────────────────────────────
+
+// MODEL_COLORS imported but unused — kept to avoid import error if used elsewhere
+void MODEL_COLORS
 
 export default function InternalPromotions() {
   const [view, setView]           = useState<'board' | 'calendar' | 'pairings'>('board')
@@ -104,6 +146,7 @@ export default function InternalPromotions() {
   const [images, setImages]               = useState<PromoImage[]>([])
   const [tasks, setTasks]                 = useState<Task[]>([])
   const [activeCreators, setActiveCreators] = useState<Array<{ name: string; color: string }>>([])
+  const [captions, setCaptions]           = useState<Caption[]>([])
   const [loading, setLoading]     = useState(true)
 
   // Feminine palette — assigned by rota position, ignoring whatever is in the DB
@@ -124,7 +167,6 @@ export default function InternalPromotions() {
   function creatorColour(name: string): string {
     const idx = activeCreators.findIndex(c => c.name === name)
     if (idx >= 0) return FEMININE_PALETTE[idx % FEMININE_PALETTE.length]
-    // Fallback for names not yet in activeCreators
     const fallbackIdx = creators.findIndex(c => c.creator_name === name)
     if (fallbackIdx >= 0) return FEMININE_PALETTE[fallbackIdx % FEMININE_PALETTE.length]
     return '#6366f1'
@@ -138,6 +180,7 @@ export default function InternalPromotions() {
   const [addOpen, setAddOpen]       = useState(false)
   const [addStage, setAddStage]     = useState(1)
   const [addName, setAddName]       = useState('')
+  const [addTone, setAddTone]       = useState('')
   const [addOutbound, setAddOutbound] = useState<Record<string, string>>({})
   const [addInbound, setAddInbound]   = useState<Record<string, string>>({})
   const [addImages, setAddImages]     = useState<Record<number, { file: File; url: string }>>({})
@@ -163,10 +206,10 @@ export default function InternalPromotions() {
     try {
       const draft = {
         addName,
+        addTone,
         addStage,
         addOutbound,
         addInbound,
-        // Only persist images that are already uploaded (have a URL)
         addImages: Object.fromEntries(
           Object.entries(addImages)
             .filter(([, v]) => v.url)
@@ -176,22 +219,26 @@ export default function InternalPromotions() {
       localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
       setHasDraft(true)
     } catch { /* ignore */ }
-  }, [addOpen, addName, addStage, addOutbound, addInbound, addImages])
+  }, [addOpen, addName, addTone, addStage, addOutbound, addInbound, addImages])
 
   const today = todayStr()
 
   const load = useCallback(async () => {
     setLoading(true)
-    const [rotaRes, tasksRes] = await Promise.all([
+    const [rotaRes, tasksRes, captionsRes] = await Promise.all([
       fetch('/api/promotions/rota').then(r => r.json()),
       fetch(`/api/promotions/tasks?date=${today}`).then(r => r.json()),
+      fetch('/api/promotions/captions').then(r => r.json()),
     ])
     setCreators(rotaRes.creators ?? [])
     setPairings(rotaRes.pairings ?? [])
     setImages(rotaRes.images ?? [])
     setActiveCreators(rotaRes.activeCreators ?? [])
     setTasks(Array.isArray(tasksRes) ? tasksRes : [])
+    setCaptions(Array.isArray(captionsRes) ? captionsRes : [])
     setLoading(false)
+    // Seed captions DB if empty (fire-and-forget)
+    fetch('/api/promotions/captions', { method: 'POST' }).catch(() => {/* ignore */})
   }, [today])
 
   useEffect(() => { load() }, [load])
@@ -246,6 +293,27 @@ export default function InternalPromotions() {
     setEditPairing(null)
   }
 
+  function getCaption(promoterTone: string, promoted: string, link: string | null, dOff: number, conceptOffset: number, format: 'feed' | 'dm'): string {
+    const concept = ((dOff + conceptOffset) % 12) + 1
+    const cap = captions.find(c => c.concept_number === concept && c.tone === promoterTone && c.format === format)
+    if (!cap) return ''
+    return cap.template_text
+      .replace(/\[NAME\]/g, promoted)
+      .replace(/\[LINK\]/g, link ?? '[tracking link]')
+  }
+
+  async function downloadImg(url: string) {
+    try {
+      const res  = await fetch(url)
+      const blob = await res.blob()
+      const a    = document.createElement('a')
+      a.href     = URL.createObjectURL(blob)
+      a.download = url.split('/').pop() ?? 'promo.jpg'
+      a.click()
+      URL.revokeObjectURL(a.href)
+    } catch { /* ignore */ }
+  }
+
   // ── Add creator modal ────────────────────────────────────────────────────────
 
   const availableCreators = activeCreators.filter(ac => !creators.find(c => c.creator_name === ac.name))
@@ -266,10 +334,10 @@ export default function InternalPromotions() {
         if (raw) {
           const draft = JSON.parse(raw)
           setAddName(draft.addName ?? '')
+          setAddTone(draft.addTone ?? '')
           setAddStage(draft.addStage ?? 1)
           setAddOutbound(draft.addOutbound ?? {})
           setAddInbound(draft.addInbound ?? {})
-          // Restore uploaded images (no File object — URL only)
           const imgs: Record<number, { file: File; url: string }> = {}
           for (const [k, v] of Object.entries(draft.addImages ?? {})) {
             imgs[Number(k)] = { file: new File([], 'restored.jpg'), url: (v as { url: string }).url }
@@ -281,6 +349,7 @@ export default function InternalPromotions() {
       } catch { /* ignore */ }
     }
     setAddName('')
+    setAddTone('')
     setAddOutbound({})
     setAddInbound({})
     setAddImages({})
@@ -288,15 +357,23 @@ export default function InternalPromotions() {
     setAddOpen(true)
   }
 
+  // Stage 1: creator + tone
   function stage1Valid() {
+    return !!(addName && addTone)
+  }
+
+  // Stage 2: outbound tracking links
+  function stage2Valid() {
     return creators.every(c => (addOutbound[c.creator_name] ?? '').trim().length > 0)
   }
 
-  function stage2Valid() {
+  // Stage 3: inbound tracking links
+  function stage3Valid() {
     return creators.every(c => (addInbound[c.creator_name] ?? '').trim().length > 0)
   }
 
-  function stage3Valid() {
+  // Stage 4: promo images
+  function stage4Valid() {
     return [1, 2, 3].every(i => addImages[i])
   }
 
@@ -332,23 +409,20 @@ export default function InternalPromotions() {
   }
 
   async function compressImage(file: File): Promise<Blob> {
-    // First try canvas directly (works for JPEG/PNG/WebP)
     try {
       return await canvasCompress(file)
     } catch (e) {
       if ((e as Error).message !== '__canvas_failed__') throw e
     }
 
-    // Canvas failed — could be HEIC with wrong extension. Try heic2any unconditionally.
     try {
       const heic2any = (await import('heic2any')).default
       const result   = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.85 })
       const jpeg     = Array.isArray(result) ? result[0] : result
-      // Now canvas-compress the converted JPEG
       try {
         return await canvasCompress(jpeg)
       } catch {
-        return jpeg // already JPEG, return as-is if canvas still fails
+        return jpeg
       }
     } catch {
       throw new Error('Could not read image format. Try right-clicking the image and saving it as JPEG, then upload that file.')
@@ -395,19 +469,19 @@ export default function InternalPromotions() {
     setAddLoading(true)
     setAddError('')
     try {
-      // Auto-assign MM schedule: whichever group has fewer
       const mwfCount = creators.filter(c => c.mm_schedule === 'MWF').length
       const ttsCount = creators.filter(c => c.mm_schedule === 'TTS').length
       const mm_schedule: 'MWF' | 'TTS' = mwfCount <= ttsCount ? 'MWF' : 'TTS'
 
-      const outbound = creators.map(c => ({ promoter: addName, promoted: c.creator_name, tracking_link: addOutbound[c.creator_name] }))
-      const inbound  = creators.map(c => ({ promoter: c.creator_name, promoted: addName, tracking_link: addInbound[c.creator_name] }))
-      const imgs     = [1, 2, 3].map(i => ({ image_index: i, image_url: addImages[i].url }))
+      const toneCount  = creators.filter(c => c.tone === addTone).length
+      const outbound   = creators.map(c => ({ promoter: addName, promoted: c.creator_name, tracking_link: addOutbound[c.creator_name] }))
+      const inbound    = creators.map(c => ({ promoter: c.creator_name, promoted: addName, tracking_link: addInbound[c.creator_name] }))
+      const imgs       = [1, 2, 3].map(i => ({ image_index: i, image_url: addImages[i].url }))
 
       const res = await fetch('/api/promotions/rota', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ creator_name: addName, mm_schedule, outbound, inbound, images: imgs }),
+        body: JSON.stringify({ creator_name: addName, mm_schedule, outbound, inbound, images: imgs, tone: addTone || 'A', concept_offset: toneCount }),
       })
       const json = await res.json()
       if (json.error) throw new Error(json.error)
@@ -425,8 +499,8 @@ export default function InternalPromotions() {
   // Render
   // ─────────────────────────────────────────────────────────────────────────────
 
-  const d      = dayOffset(today)
-  const N      = creators.length
+  const d = dayOffset(today)
+  const N = creators.length
 
   // Task board rows
   const boardRows = creators.map((cr, i) => {
@@ -439,7 +513,11 @@ export default function InternalPromotions() {
     const feedDone      = task.feed_post_done
     const mmDone        = task.mass_message_done
     const complete      = feedDone && (!mmToday || mmDone)
-    return { promoter: cr.creator_name, promoted, image, pairing, mmToday, feedDone, mmDone, complete }
+    const tone          = cr.tone ?? 'A'
+    const conceptOffset = cr.concept_offset ?? 0
+    const feedCaption   = getCaption(tone, promoted, pairing?.tracking_link ?? null, d, conceptOffset, 'feed')
+    const dmCaption     = getCaption(tone, promoted, pairing?.tracking_link ?? null, d, conceptOffset, 'dm')
+    return { promoter: cr.creator_name, promoted, image, pairing, mmToday, feedDone, mmDone, complete, feedCaption, dmCaption }
   })
 
   return (
@@ -483,87 +561,108 @@ export default function InternalPromotions() {
       {/* ── Task Board ──────────────────────────────────────────────────────── */}
       {!loading && view === 'board' && N > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+
+          {/* Progress ring */}
+          {(() => {
+            const totalTasks = boardRows.reduce((s, r) => s + 1 + (r.mmToday ? 1 : 0), 0)
+            const doneTasks  = boardRows.reduce((s, r) => s + (r.feedDone ? 1 : 0) + (r.mmToday && r.mmDone ? 1 : 0), 0)
+            return <ProgressRing completed={doneTasks} total={totalTasks} />
+          })()}
+
           {boardRows.map(row => (
             <div key={row.promoter} style={{
               background: row.complete ? 'rgba(34,197,94,0.07)' : '#111',
               border: `1px solid ${row.complete ? '#22c55e44' : '#1e1e1e'}`,
-              borderRadius: 10, padding: '16px 20px',
-              display: 'grid', gridTemplateColumns: '140px 140px 80px 1fr 120px 180px',
-              alignItems: 'center', gap: 16,
+              borderRadius: 10, padding: '18px 20px',
             }}>
-              {/* Promoter */}
-              <div>
-                <div style={{ fontSize: 12, color: '#555', marginBottom: 2 }}>Promoting from</div>
-                <div style={{ fontWeight: 600, color: creatorColour(row.promoter), fontSize: 14 }}>{row.promoter}</div>
+              {/* Header */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+                <div style={{ fontSize: 15, fontWeight: 700, color: creatorColour(row.promoter) }}>{row.promoter}</div>
+                <div style={{ fontSize: 13, color: '#555' }}>→ promoting</div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: creatorColour(row.promoted) }}>{row.promoted}</div>
+                <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+                  {row.mmToday && (
+                    <span style={{ fontSize: 11, fontWeight: 700, background: '#f59e0b18', color: '#f59e0b', border: '1px solid #f59e0b44', borderRadius: 20, padding: '3px 10px' }}>MM Day</span>
+                  )}
+                </div>
               </div>
 
-              {/* Promoted */}
-              <div>
-                <div style={{ fontSize: 12, color: '#555', marginBottom: 2 }}>Promoting</div>
-                <div style={{ fontWeight: 600, color: creatorColour(row.promoted), fontSize: 14 }}>{row.promoted}</div>
-              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 20, alignItems: 'start' }}>
+                {/* Image col */}
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                  {row.image ? (
+                    <>
+                      <img src={row.image.image_url} alt="" onClick={() => setLightbox(row.image!.image_url)}
+                        style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 8, cursor: 'pointer', border: '1px solid #333' }} />
+                      <button onClick={() => downloadImg(row.image!.image_url)}
+                        style={{ fontSize: 10, color: '#6366f1', background: '#6366f118', border: '1px solid #6366f133', borderRadius: 4, padding: '3px 8px', cursor: 'pointer' }}>
+                        ↓ Download
+                      </button>
+                    </>
+                  ) : (
+                    <div style={{ width: 72, height: 72, background: '#1a1a1a', borderRadius: 8, border: '1px dashed #333', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#444', textAlign: 'center' }}>No img</div>
+                  )}
+                </div>
 
-              {/* Promo image */}
-              <div>
-                {row.image ? (
-                  <div style={{ position: 'relative', display: 'inline-block' }}>
-                    <img
-                      src={row.image.image_url}
-                      alt=""
-                      onClick={() => setLightbox(row.image!.image_url)}
-                      style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 6, cursor: 'pointer', border: '1px solid #333' }}
-                    />
-                    <div style={{ fontSize: 10, color: '#555', textAlign: 'center', marginTop: 2 }}>Img {row.image.image_index}</div>
+                {/* Content col */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+
+                  {/* Feed Caption */}
+                  {row.feedCaption && (
+                    <div style={{ background: '#6366f10d', border: '1px solid #6366f122', borderRadius: 8, padding: '10px 14px' }}>
+                      <div style={{ fontSize: 10, fontWeight: 800, color: '#6366f1', letterSpacing: '0.07em', textTransform: 'uppercase', marginBottom: 6 }}>Feed Caption</div>
+                      <div style={{ fontSize: 12, color: '#ccc', lineHeight: 1.6, whiteSpace: 'pre-wrap', marginBottom: 8 }}>{row.feedCaption}</div>
+                      <button onClick={() => copy(row.feedCaption, `feed-${row.promoter}`)}
+                        style={{ fontSize: 11, padding: '4px 12px', background: copied === `feed-${row.promoter}` ? '#22c55e22' : '#1a1a1a', border: `1px solid ${copied === `feed-${row.promoter}` ? '#22c55e44' : '#333'}`, borderRadius: 5, color: copied === `feed-${row.promoter}` ? '#22c55e' : '#888', cursor: 'pointer', fontWeight: 600 }}>
+                        {copied === `feed-${row.promoter}` ? '✓ Copied' : 'Copy caption'}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Tracking link */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: '#555', textTransform: 'uppercase', letterSpacing: '0.07em', flexShrink: 0 }}>Link:</div>
+                    {row.pairing?.tracking_link ? (
+                      <>
+                        <span style={{ fontSize: 12, color: '#777', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>{row.pairing.tracking_link}</span>
+                        <button onClick={() => copy(row.pairing!.tracking_link!, `link-${row.promoter}`)}
+                          style={{ flexShrink: 0, fontSize: 11, padding: '3px 10px', background: copied === `link-${row.promoter}` ? '#22c55e22' : '#1a1a1a', border: `1px solid ${copied === `link-${row.promoter}` ? '#22c55e44' : '#333'}`, borderRadius: 4, color: copied === `link-${row.promoter}` ? '#22c55e' : '#888', cursor: 'pointer' }}>
+                          {copied === `link-${row.promoter}` ? '✓ Copied' : 'Copy'}
+                        </button>
+                      </>
+                    ) : (
+                      <span style={{ fontSize: 12, color: '#ef444488' }}>Missing — add in Pairings tab</span>
+                    )}
                   </div>
-                ) : (
-                  <div style={{ width: 56, height: 56, background: '#1a1a1a', borderRadius: 6, border: '1px dashed #333', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#444' }}>No img</div>
-                )}
-              </div>
 
-              {/* Tracking link */}
-              <div>
-                <div style={{ fontSize: 12, color: '#555', marginBottom: 4 }}>Tracking link</div>
-                {row.pairing?.tracking_link ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: 12, color: '#aaa', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }}>{row.pairing.tracking_link}</span>
-                    <button
-                      onClick={() => copy(row.pairing!.tracking_link!, `${row.promoter}-${row.promoted}`)}
-                      style={{ flexShrink: 0, padding: '3px 8px', background: copied === `${row.promoter}-${row.promoted}` ? '#22c55e22' : '#1a1a1a', border: '1px solid #333', borderRadius: 4, fontSize: 11, color: copied === `${row.promoter}-${row.promoted}` ? '#22c55e' : '#888', cursor: 'pointer' }}
-                    >
-                      {copied === `${row.promoter}-${row.promoted}` ? '✓ Copied' : 'Copy'}
-                    </button>
-                  </div>
-                ) : (
-                  <span style={{ fontSize: 12, color: '#ef444488' }}>Missing link</span>
-                )}
-              </div>
+                  {/* MM Section */}
+                  {row.mmToday && (
+                    <div style={{ background: '#f59e0b0d', border: '1px solid #f59e0b22', borderRadius: 8, padding: '10px 14px' }}>
+                      <div style={{ fontSize: 10, fontWeight: 800, color: '#f59e0b', letterSpacing: '0.07em', textTransform: 'uppercase', marginBottom: 6 }}>Mass Message Caption</div>
+                      {row.dmCaption && (
+                        <>
+                          <div style={{ fontSize: 12, color: '#ccc', lineHeight: 1.6, marginBottom: 8 }}>{row.dmCaption}</div>
+                          <button onClick={() => copy(row.dmCaption, `dm-${row.promoter}`)}
+                            style={{ fontSize: 11, padding: '4px 12px', background: copied === `dm-${row.promoter}` ? '#22c55e22' : '#1a1a1a', border: `1px solid ${copied === `dm-${row.promoter}` ? '#22c55e44' : '#333'}`, borderRadius: 5, color: copied === `dm-${row.promoter}` ? '#22c55e' : '#888', cursor: 'pointer', fontWeight: 600, marginBottom: 10, display: 'block' }}>
+                            {copied === `dm-${row.promoter}` ? '✓ Copied' : 'Copy caption'}
+                          </button>
+                        </>
+                      )}
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+                        <input type="checkbox" checked={row.mmDone} onChange={() => toggleTask(row.promoter, 'mass_message_done')}
+                          style={{ width: 15, height: 15, accentColor: '#f59e0b', cursor: 'pointer' }} />
+                        <span style={{ color: row.mmDone ? '#22c55e' : '#aaa' }}>Mass message sent</span>
+                      </label>
+                    </div>
+                  )}
 
-              {/* MM badge */}
-              <div style={{ textAlign: 'center' }}>
-                <span style={{
-                  display: 'inline-block', padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600,
-                  background: row.mmToday ? '#22c55e22' : '#1a1a1a',
-                  color: row.mmToday ? '#22c55e' : '#555',
-                  border: `1px solid ${row.mmToday ? '#22c55e44' : '#2a2a2a'}`,
-                }}>
-                  {row.mmToday ? 'Send today' : 'Feed only'}
-                </span>
-              </div>
-
-              {/* Checkboxes */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
-                  <input type="checkbox" checked={row.feedDone} onChange={() => toggleTask(row.promoter, 'feed_post_done')}
-                    style={{ width: 15, height: 15, accentColor: '#6366f1', cursor: 'pointer' }} />
-                  <span style={{ color: row.feedDone ? '#22c55e' : '#aaa' }}>Feed post scheduled</span>
-                </label>
-                {row.mmToday && (
+                  {/* Feed post checkbox */}
                   <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
-                    <input type="checkbox" checked={row.mmDone} onChange={() => toggleTask(row.promoter, 'mass_message_done')}
+                    <input type="checkbox" checked={row.feedDone} onChange={() => toggleTask(row.promoter, 'feed_post_done')}
                       style={{ width: 15, height: 15, accentColor: '#6366f1', cursor: 'pointer' }} />
-                    <span style={{ color: row.mmDone ? '#22c55e' : '#aaa' }}>Mass message sent</span>
+                    <span style={{ color: row.feedDone ? '#22c55e' : '#aaa' }}>Feed post scheduled</span>
                   </label>
-                )}
+                </div>
               </div>
             </div>
           ))}
@@ -595,7 +694,6 @@ export default function InternalPromotions() {
                 borderRadius: 10,
                 overflow: 'hidden',
               }}>
-                {/* Day header */}
                 <div style={{
                   padding: '8px 10px',
                   background: isToday ? '#6366f1' : '#141414',
@@ -607,12 +705,9 @@ export default function InternalPromotions() {
                   <div style={{ fontSize: 10, color: isToday ? '#c7d2fe' : '#444' }}>{mon}</div>
                 </div>
 
-                {/* Promotions */}
                 <div style={{ padding: '8px 6px', display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {promos.map(p => (
                     <div key={p.promoter} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-
-                      {/* Feed post card — always shown */}
                       <div style={{
                         padding: '5px 8px',
                         borderRadius: 5,
@@ -626,7 +721,6 @@ export default function InternalPromotions() {
                         </div>
                       </div>
 
-                      {/* Mass message card — only on MM days */}
                       {p.mmDay && (
                         <div style={{
                           padding: '5px 8px',
@@ -638,7 +732,6 @@ export default function InternalPromotions() {
                           <div style={{ fontSize: 11, fontWeight: 700, color: creatorColour(p.promoter) }}>{p.promoter}</div>
                         </div>
                       )}
-
                     </div>
                   ))}
                 </div>
@@ -704,7 +797,7 @@ export default function InternalPromotions() {
 
             {/* Stage indicator */}
             <div style={{ display: 'flex', gap: 8, marginBottom: 24, alignItems: 'center' }}>
-              {[1, 2, 3].map(s => (
+              {[1, 2, 3, 4].map(s => (
                 <div key={s} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <div style={{
                     width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -713,31 +806,61 @@ export default function InternalPromotions() {
                     color: addStage >= s ? '#fff' : '#555',
                     border: `1px solid ${addStage >= s ? 'transparent' : '#333'}`,
                   }}>{addStage > s ? '✓' : s}</div>
-                  {s < 3 && <div style={{ width: 24, height: 1, background: '#2a2a2a' }} />}
+                  {s < 4 && <div style={{ width: 24, height: 1, background: '#2a2a2a' }} />}
                 </div>
               ))}
               <span style={{ fontSize: 13, color: '#888', marginLeft: 8 }}>
-                {addStage === 1 ? 'Outbound links' : addStage === 2 ? 'Inbound links' : 'Promo images'}
+                {addStage === 1 ? 'Creator & tone' : addStage === 2 ? 'Outbound links' : addStage === 3 ? 'Inbound links' : 'Promo images'}
               </span>
             </div>
 
-            {/* Creator picker (shown on stage 1) */}
+            {/* Stage 1: creator picker + tone */}
             {addStage === 1 && (
-              <div style={{ marginBottom: 20 }}>
-                <label style={{ fontSize: 12, color: '#888', display: 'block', marginBottom: 6 }}>Creator</label>
-                <select
-                  value={addName}
-                  onChange={e => setAddName(e.target.value)}
-                  style={{ width: '100%', background: '#1a1a1a', border: '1px solid #333', borderRadius: 6, padding: '9px 12px', color: '#fff', fontSize: 14 }}
-                >
-                  <option value="">Select creator…</option>
-                  {availableCreators.map(ac => <option key={ac.name} value={ac.name}>{ac.name}</option>)}
-                </select>
-              </div>
+              <>
+                <div style={{ marginBottom: 20 }}>
+                  <label style={{ fontSize: 12, color: '#888', display: 'block', marginBottom: 6 }}>Creator</label>
+                  <select
+                    value={addName}
+                    onChange={e => setAddName(e.target.value)}
+                    style={{ width: '100%', background: '#1a1a1a', border: '1px solid #333', borderRadius: 6, padding: '9px 12px', color: '#fff', fontSize: 14 }}
+                  >
+                    <option value="">Select creator…</option>
+                    {availableCreators.map(ac => <option key={ac.name} value={ac.name}>{ac.name}</option>)}
+                  </select>
+                </div>
+
+                {addName && (
+                  <div style={{ marginBottom: 20 }}>
+                    <label style={{ fontSize: 12, color: '#888', display: 'block', marginBottom: 8 }}>Tone profile</label>
+                    {[
+                      { value: 'A', label: 'Soft',    desc: 'warm, reserved, genuine' },
+                      { value: 'B', label: 'Bubbly',  desc: 'expressive, enthusiastic, emoji-heavy' },
+                      { value: 'C', label: 'Playful', desc: 'casual, brief, lighthearted' },
+                      { value: 'D', label: 'Sweet',   desc: 'warm, conversational, affectionate' },
+                      { value: 'E', label: 'Cool',    desc: 'understated, confident, minimal' },
+                    ].map(opt => (
+                      <label key={opt.value} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', marginBottom: 6, borderRadius: 6, cursor: 'pointer', background: addTone === opt.value ? '#6366f118' : '#1a1a1a', border: `1px solid ${addTone === opt.value ? '#6366f1' : '#2a2a2a'}` }}>
+                        <input type="radio" name="tone" value={opt.value} checked={addTone === opt.value} onChange={() => setAddTone(opt.value)} style={{ accentColor: '#6366f1' }} />
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: addTone === opt.value ? '#a5b4fc' : '#ccc' }}>{opt.label}</div>
+                          <div style={{ fontSize: 11, color: '#555' }}>{opt.desc}</div>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                {addName && creators.length === 0 && (
+                  <div style={{ background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 8, padding: '14px 16px', marginTop: 4 }}>
+                    <div style={{ fontSize: 13, color: '#aaa', fontWeight: 600, marginBottom: 4 }}>First creator in the rota</div>
+                    <div style={{ fontSize: 12, color: '#555' }}>No tracking links needed yet — those get set up when you add more creators. Click <strong style={{ color: '#6366f1' }}>Next</strong> to upload the promo images.</div>
+                  </div>
+                )}
+              </>
             )}
 
-            {/* Stage 1: outbound tracking links */}
-            {addStage === 1 && addName && creators.length > 0 && (
+            {/* Stage 2: outbound tracking links */}
+            {addStage === 2 && (
               <>
                 <div style={{ fontSize: 13, fontWeight: 600, color: '#fff', marginBottom: 14 }}>Tracking links when <span style={{ color: creatorColour(addName) }}>{addName}</span> promotes…</div>
                 {creators.map(c => (
@@ -755,15 +878,8 @@ export default function InternalPromotions() {
               </>
             )}
 
-            {addStage === 1 && addName && creators.length === 0 && (
-              <div style={{ background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 8, padding: '14px 16px', marginTop: 4 }}>
-                <div style={{ fontSize: 13, color: '#aaa', fontWeight: 600, marginBottom: 4 }}>First creator in the rota</div>
-                <div style={{ fontSize: 12, color: '#555' }}>No tracking links needed yet — those get set up when you add more creators. Click <strong style={{ color: '#6366f1' }}>Next</strong> to upload the promo images.</div>
-              </div>
-            )}
-
-            {/* Stage 2: inbound tracking links */}
-            {addStage === 2 && (
+            {/* Stage 3: inbound tracking links */}
+            {addStage === 3 && (
               <>
                 <div style={{ fontSize: 13, fontWeight: 600, color: '#fff', marginBottom: 14 }}>Tracking links when others promote <span style={{ color: creatorColour(addName) }}>{addName}</span>…</div>
                 {creators.map(c => (
@@ -781,8 +897,8 @@ export default function InternalPromotions() {
               </>
             )}
 
-            {/* Stage 3: promo images */}
-            {addStage === 3 && (
+            {/* Stage 4: promo images */}
+            {addStage === 4 && (
               <>
                 <div style={{ fontSize: 13, fontWeight: 600, color: '#fff', marginBottom: 14 }}>Promotional images for <span style={{ color: creatorColour(addName) }}>{addName}</span></div>
                 {[1, 2, 3].map(idx => (
@@ -822,28 +938,37 @@ export default function InternalPromotions() {
             <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 24 }}>
               <button onClick={() => {
                 if (addStage === 1) { setAddOpen(false); return }
-                // If no existing rota members, skip stage 2 going back
-                if (addStage === 3 && creators.length === 0) { setAddStage(1); return }
+                if (addStage === 4 && creators.length === 0) { setAddStage(1); return }
                 setAddStage(s => s - 1)
               }} style={{ padding: '9px 20px', background: 'none', border: '1px solid #333', borderRadius: 6, color: '#888', fontSize: 13, cursor: 'pointer' }}>
                 {addStage > 1 ? '← Back' : 'Cancel'}
               </button>
-              {addStage < 3 ? (
+              {addStage < 4 ? (
                 <button
-                  disabled={!addName || (addStage === 1 && creators.length > 0 && !stage1Valid()) || (addStage === 2 && !stage2Valid())}
+                  disabled={
+                    (addStage === 1 && !stage1Valid()) ||
+                    (addStage === 2 && !stage2Valid()) ||
+                    (addStage === 3 && !stage3Valid())
+                  }
                   onClick={() => {
-                    // If no existing rota members, skip stages 1 & 2 — go straight to images
-                    if (addStage === 1 && creators.length === 0) { setAddStage(3); return }
+                    if (addStage === 1 && creators.length === 0) { setAddStage(4); return }
                     setAddStage(s => s + 1)
                   }}
-                  style={{ padding: '9px 20px', background: '#6366f1', border: 'none', borderRadius: 6, color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', opacity: (!addName || (addStage === 1 && creators.length > 0 && !stage1Valid()) || (addStage === 2 && !stage2Valid())) ? 0.4 : 1 }}>
+                  style={{
+                    padding: '9px 20px', background: '#6366f1', border: 'none', borderRadius: 6, color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer',
+                    opacity: (
+                      (addStage === 1 && !stage1Valid()) ||
+                      (addStage === 2 && !stage2Valid()) ||
+                      (addStage === 3 && !stage3Valid())
+                    ) ? 0.4 : 1,
+                  }}>
                   {addStage === 1 && creators.length === 0 ? 'Next → (skip to images)' : 'Next →'}
                 </button>
               ) : (
                 <button
-                  disabled={!stage3Valid() || addLoading}
+                  disabled={!stage4Valid() || addLoading}
                   onClick={confirmAdd}
-                  style={{ padding: '9px 20px', background: '#22c55e', border: 'none', borderRadius: 6, color: '#000', fontSize: 13, fontWeight: 700, cursor: 'pointer', opacity: (!stage3Valid() || addLoading) ? 0.4 : 1 }}>
+                  style={{ padding: '9px 20px', background: '#22c55e', border: 'none', borderRadius: 6, color: '#000', fontSize: 13, fontWeight: 700, cursor: 'pointer', opacity: (!stage4Valid() || addLoading) ? 0.4 : 1 }}>
                   {addLoading ? 'Adding…' : 'Confirm'}
                 </button>
               )}
