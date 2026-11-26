@@ -629,9 +629,9 @@ export default function InternalPromotions() {
     const mmDone        = task.mass_message_done
     const complete      = feedDone && (!mmToday || mmDone)
     const tone          = cr.tone ?? 'A'
-    const conceptOffset = cr.concept_offset ?? 0
-    const feedCaption   = getCaption(tone, promoted, pairing?.tracking_link ?? null, d, conceptOffset, 'feed')
-    const dmCaption     = getCaption(tone, promoted, pairing?.tracking_link ?? null, d, conceptOffset, 'dm')
+    // Use rota position (i) as offset so each creator lands on a different concept on the same day
+    const feedCaption   = getCaption(tone, promoted, pairing?.tracking_link ?? null, d, i, 'feed')
+    const dmCaption     = getCaption(tone, promoted, pairing?.tracking_link ?? null, d, i, 'dm')
     return { promoter: cr.creator_name, promoted, image, pairing, mmToday, feedDone, mmDone, complete, feedCaption, dmCaption }
   })
 
