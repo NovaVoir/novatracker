@@ -3,20 +3,23 @@ import { getSupabaseAdmin as getSupabase } from '@/lib/supabase'
 
 export async function GET() {
   const sb = getSupabase()
-  const [rotaRes, pairingsRes, imagesRes, modelsRes] = await Promise.all([
+  const [rotaRes, pairingsRes, imagesRes, creatorsRes, modelsRes] = await Promise.all([
     sb.from('promotions_rota').select('*').eq('active', true).order('sort_order'),
     sb.from('promotions_pairings').select('*'),
     sb.from('promotions_images').select('*').order('image_index'),
+    sb.from('creators').select('name, color, photo_url').order('name'),
     sb.from('models').select('name, photo_url').order('name'),
   ])
 
-  // Build a name→photo map from models table, taking first non-null photo per name
+  // Build name→photo map: creators first, models as fallback
   const photoMap: Record<string, string | null> = {}
   for (const m of (modelsRes.data ?? []) as { name: string; photo_url: string | null }[]) {
-    if (!photoMap[m.name] && m.photo_url) photoMap[m.name] = m.photo_url
+    if (m.photo_url) photoMap[m.name] = m.photo_url
+  }
+  for (const c of (creatorsRes.data ?? []) as { name: string; photo_url: string | null }[]) {
+    if (c.photo_url) photoMap[c.name] = c.photo_url
   }
 
-  // Build activeCreators keyed by each rota creator's name, pulling photo from models
   const rotaNames = (rotaRes.data ?? []).map((r: { creator_name: string }) => r.creator_name)
   const activeCreators = rotaNames.map((name: string) => ({
     name,
