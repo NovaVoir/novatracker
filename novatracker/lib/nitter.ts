@@ -8,81 +8,63 @@ export type ScrapedTweet = {
   posted_at: string | null
 }
 
-function parseCount(raw: string): number {
-  if (!raw) return 0
-  const s = raw.trim().replace(/,/g, '')
-  if (s.endsWith('K')) return Math.round(parseFloat(s) * 1000)
-  if (s.endsWith('M')) return Math.round(parseFloat(s) * 1_000_000)
-  return parseInt(s) || 0
-}
-
-function parsePage(html: string, username: string): { tweets: ScrapedTweet[]; nextCursor: string | null } {
-  const tweets: ScrapedTweet[] = []
-
-  // Split on timeline-item boundaries
-  const itemRe = /<div class="timeline-item[^"]*">([\s\S]*?)(?=<div class="timeline-item|<div class="show-more|$)/g
-  let m: RegExpExecArray | null
-  while ((m = itemRe.exec(html)) !== null) {
-    const chunk = m[1]
-
-    // Skip retweets/quotes (no original content to track)
-    if (/class="retweet-header"/.test(chunk)) continue
-
-    // Tweet ID from status URL
-    const idMatch = chunk.match(new RegExp(`/${username}/status/(\\d+)`, 'i'))
-    if (!idMatch) continue
-    const tweet_id = idMatch[1]
-
-    // Text
-    const textMatch = chunk.match(/<div class="tweet-content[^"]*"[^>]*>([\s\S]*?)<\/div>/)
-    const tweet_text = textMatch ? textMatch[1].replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').trim() : ''
-
-    // Date from title attribute
-    const dateMatch = chunk.match(/title="([^"]+UTC)"/)
-    const posted_at = dateMatch ? new Date(dateMatch[1]).toISOString() : null
-
-    // Stats — order is replies, reposts, likes, views
-    const statCounts = [...chunk.matchAll(/<span class="tweet-stat-count">([^<]*)<\/span>/g)].map(x => parseCount(x[1]))
-    const replies  = statCounts[0] ?? 0
-    const reposts  = statCounts[1] ?? 0
-    const likes    = statCounts[2] ?? 0
-    const views    = statCounts[3] ?? 0
-
-    tweets.push({ tweet_id, tweet_text, views, likes, reposts, replies, posted_at })
-  }
-
-  // Pagination cursor
-  const cursorMatch = html.match(/href="\/[^?]+\?cursor=([^"&]+)"/)
-  const nextCursor = cursorMatch ? decodeURIComponent(cursorMatch[1]) : null
-
-  return { tweets, nextCursor }
-}
-
+// X syndication API — used by Twitter's own embed widget, no auth needed
+// Returns up to ~20 tweets per call; we fetch multiple cursors for 50
 export async function scrapeNitter(username: string, maxTweets = 50): Promise<ScrapedTweet[]> {
-  const base = (process.env.NITTER_INSTANCE_URL ?? '').replace(/\/$/, '')
-  if (!base) throw new Error('NITTER_INSTANCE_URL not configured')
-
   const collected: ScrapedTweet[] = []
-  let cursor: string | null = null
-  let pages = 0
+  let cursor: string | undefined
 
-  while (collected.length < maxTweets && pages < 4) {
-    const url = cursor
-      ? `${base}/${username}?cursor=${encodeURIComponent(cursor)}`
-      : `${base}/${username}`
+  while (collected.length < maxTweets) {
+    const url = new URL(`https://syndication.twitter.com/srv/timeline-profile/screen-name/${username}`)
+    url.searchParams.set('count', '20')
+    url.searchParams.set('includeAvailability', 'true')
+    if (cursor) url.searchParams.set('cursor', cursor)
 
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; NovaTracker/1.0)' },
+    const res = await fetch(url.toString(), {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': 'application/json, text/javascript, */*; q=0.01',
+        'Referer': 'https://twitter.com/',
+        'Origin': 'https://twitter.com',
+      },
       cache: 'no-store',
     })
-    if (!res.ok) throw new Error(`Nitter ${res.status} for @${username}`)
 
-    const html = await res.text()
-    const { tweets, nextCursor } = parsePage(html, username)
-    collected.push(...tweets)
-    pages++
+    if (!res.ok) {
+      const text = await res.text()
+      throw new Error(`X syndication API ${res.status} for @${username}: ${text.slice(0, 100)}`)
+    }
 
-    if (!nextCursor || tweets.length === 0) break
+    const data = await res.json()
+
+    // Extract tweets from the response
+    const entries: unknown[] = data?.timeline?.entries ?? data?.entries ?? []
+    if (entries.length === 0) break
+
+    let nextCursor: string | undefined
+    for (const entry of entries) {
+      const e = entry as Record<string, unknown>
+      // Cursor entry
+      if (typeof e.cursor === 'string') { nextCursor = e.cursor; continue }
+
+      const tweet = (e.content as Record<string, unknown>)?.tweet as Record<string, unknown> | undefined
+        ?? e.tweet as Record<string, unknown> | undefined
+      if (!tweet) continue
+
+      const id = String(tweet.id_str ?? tweet.id ?? '')
+      if (!id) continue
+
+      const text = String(tweet.full_text ?? tweet.text ?? '')
+      const likes   = Number(tweet.favorite_count ?? 0)
+      const reposts = Number(tweet.retweet_count ?? 0)
+      const replies = Number(tweet.reply_count ?? 0)
+      const views   = Number((tweet.views as Record<string, unknown>)?.count ?? 0)
+      const postedAt = tweet.created_at ? new Date(String(tweet.created_at)).toISOString() : null
+
+      collected.push({ tweet_id: id, tweet_text: text, views, likes, reposts, replies, posted_at: postedAt })
+    }
+
+    if (!nextCursor || collected.length >= maxTweets) break
     cursor = nextCursor
   }
 
