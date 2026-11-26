@@ -136,11 +136,9 @@ function GuidePanel() {
     <div style={{ border: `1px solid ${BORDER}`, borderRadius: 12, overflow: 'hidden', marginBottom: 20 }}>
       <button
         onClick={() => setOpen(o => !o)}
-        style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '16px 20px', background: CARD, border: 'none', cursor: 'pointer', textAlign: 'left' }}
+        style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '14px 20px', background: CARD, border: 'none', cursor: 'pointer', textAlign: 'left' }}
       >
-        <span style={{ fontSize: 18 }}>📋</span>
-        <span style={{ fontSize: 16, fontWeight: 700, color: TEXT, flex: 1 }}>X Operations Guide</span>
-        <span style={{ color: MUTED, fontSize: 13 }}>{open ? 'Collapse' : 'Expand'}</span>
+        <span style={{ fontSize: 14, color: MUTED, flex: 1 }}>{open ? 'Click to collapse' : 'Click to expand the full VA workflow guide'}</span>
         <span style={{ color: MUTED, fontSize: 12, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }}>▼</span>
       </button>
 
@@ -293,9 +291,8 @@ function ResearchSheet() {
 
   return (
     <div style={{ border: `1px solid ${BORDER}`, borderRadius: 12, overflow: 'hidden' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '16px 20px', background: CARD, borderBottom: `1px solid ${BORDER}` }}>
-        <span style={{ fontSize: 18 }}>📊</span>
-        <span style={{ fontSize: 16, fontWeight: 700, color: TEXT }}>Viral Content Research Sheet</span>
+      <div style={{ padding: '12px 20px', background: CARD, borderBottom: `1px solid ${BORDER}` }}>
+        <span style={{ fontSize: 13, color: MUTED }}>Log the top 3 tweets per account every Monday. Click any entry to expand.</span>
       </div>
 
       <div style={{ background: BG, padding: 24 }}>
@@ -465,21 +462,51 @@ function ResearchSheet() {
   )
 }
 
+function SectionLabel({ number, label, color }: { number: string; label: string; color: string }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+      <div style={{
+        width: 26, height: 26, borderRadius: 6,
+        background: color + '20', border: `1px solid ${color}50`,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        fontSize: 12, fontWeight: 800, color, flexShrink: 0,
+      }}>{number}</div>
+      <span style={{ fontSize: 11, fontWeight: 700, color, textTransform: 'uppercase', letterSpacing: '0.1em' }}>{label}</span>
+      <div style={{ flex: 1, height: 1, background: color + '20' }} />
+    </div>
+  )
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 export default function XOperationsPage() {
   return (
-    <div style={{ minHeight: '100vh', background: BG, padding: '24px 24px 60px', fontFamily: 'system-ui, sans-serif' }}>
-      <div style={{ maxWidth: 960, margin: '0 auto' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 28 }}>
-          <div style={{ width: 36, height: 36, background: '#111', border: `1px solid ${BORDER}`, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>✕</div>
+    <div style={{ minHeight: '100vh', background: BG, padding: '28px 24px 80px', fontFamily: 'system-ui, sans-serif' }}>
+      <div style={{ maxWidth: 980, margin: '0 auto' }}>
+
+        {/* Page header */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 36, paddingBottom: 24, borderBottom: `1px solid ${BORDER}` }}>
+          <div style={{ width: 40, height: 40, background: '#111', border: `1px solid #2a2a2a`, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>✕</div>
           <div>
-            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: TEXT }}>X Operations</h1>
-            <p style={{ margin: 0, fontSize: 13, color: MUTED }}>Neil's daily guide and Monday research log</p>
+            <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800, color: TEXT, letterSpacing: '-0.02em' }}>X Operations</h1>
+            <p style={{ margin: '3px 0 0', fontSize: 13, color: MUTED }}>Neil's workflow guide and Monday research log</p>
           </div>
         </div>
 
-        <GuidePanel />
-        <ResearchSheet />
+        {/* Section 1 — Guide */}
+        <div style={{ marginBottom: 40 }}>
+          <SectionLabel number="1" label="X Operations Guide" color={BLUE} />
+          <GuidePanel />
+        </div>
+
+        {/* Divider */}
+        <div style={{ height: 1, background: `linear-gradient(to right, ${BORDER}, transparent)`, marginBottom: 40 }} />
+
+        {/* Section 2 — Research sheet */}
+        <div>
+          <SectionLabel number="2" label="Viral Content Research Sheet" color={PURPLE} />
+          <ResearchSheet />
+        </div>
+
       </div>
     </div>
   )
