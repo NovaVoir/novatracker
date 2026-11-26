@@ -302,6 +302,9 @@ export default function Sidebar() {
         if (userRole === 'marketing' && !pathname.startsWith('/dashboard/marketing-hub/account-tracking')) {
           router.replace('/dashboard/marketing-hub/account-tracking')
         }
+        if (userRole === 'promotions' && !pathname.startsWith('/dashboard/internal-promotions')) {
+          router.replace('/dashboard/internal-promotions')
+        }
         if (userRole === 'chatter' &&
             !pathname.startsWith('/dashboard/fansly-onboarding') &&
             !pathname.startsWith('/dashboard/chatter-resources')) {
@@ -354,7 +357,9 @@ export default function Sidebar() {
                   item.href === '/dashboard/fansly-launch-hub' ||
                   item.href === '/dashboard/models'
                 )
-              : section.items.filter(item => !(item as { adminOnly?: boolean }).adminOnly),
+              : role === 'promotions'
+              ? section.items.filter(item => item.href === '/dashboard/internal-promotions')
+              : section.items,
           }))
           .filter(section => section.items.length > 0)
           .map((section, si, arr) => (

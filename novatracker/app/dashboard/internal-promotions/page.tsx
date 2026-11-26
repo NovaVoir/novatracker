@@ -322,9 +322,11 @@ export default function InternalPromotions() {
       const blob = await res.blob()
       const a    = document.createElement('a')
       a.href     = URL.createObjectURL(blob)
-      a.download = url.split('/').pop() ?? 'promo.jpg'
+      a.download = url.split('/').pop()?.split('?')[0] ?? 'promo.jpg'
+      document.body.appendChild(a)
       a.click()
-      URL.revokeObjectURL(a.href)
+      document.body.removeChild(a)
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
     } catch { /* ignore */ }
   }
 

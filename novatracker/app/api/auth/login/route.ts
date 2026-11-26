@@ -8,7 +8,7 @@ export async function POST(request: NextRequest) {
     { username: 'hamish',  password: 'novatracker2024', role: 'admin' },
     { username: 'Archie',  password: 'novavoir2024',    role: 'admin' },
     { username: 'Danelle', password: 'danelle2024',     role: 'admin' },
-    { username: 'Bev',     password: 'bev2024',         role: 'swaps' },
+    { username: 'Bev',     password: 'bev2024',         role: 'promotions' },
     { username: 'Neil',    password: 'neil2024',        role: 'swaps' },
     { username: 'Andrea',  password: 'andrea2024',      role: 'manager' },
     { username: 'Colleen', password: 'colleen2024',     role: 'marketing' },
