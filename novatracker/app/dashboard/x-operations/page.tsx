@@ -1,786 +1,618 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 
-const BORDER = '#1a1a1a'
-const BG = '#0a0a0a'
-const CARD = '#111'
-const TEXT = '#e5e5e5'
-const MUTED = '#777'
-const RED = '#ef4444'
-const AMBER = '#f59e0b'
-const GREEN = '#22c55e'
-const BLUE = '#3b82f6'
+// ── Design tokens ────────────────────────────────────────────────────────────
+const BG     = '#0a0a0a'
+const CARD   = '#111'
+const CARD2  = '#161616'
+const BORDER = '#1e1e1e'
+const TEXT   = '#e5e5e5'
+const MUTED  = '#666'
+const GREEN  = '#22c55e'
+const AMBER  = '#f59e0b'
+const RED    = '#ef4444'
+const BLUE   = '#3b82f6'
 const PURPLE = '#8b5cf6'
-const ORANGE = '#f97316'
 
-// Session colours — always consistent across every phase
-const S1 = PURPLE   // Session 1: Content / Scheduling
-const S2 = BLUE     // Session 2: First engagement block
-const S3 = ORANGE   // Session 3: Second engagement block
+// ── Types ────────────────────────────────────────────────────────────────────
+type RadarAccount = {
+  id: string
+  username: string
+  display_name: string
+  category: string
+  is_active: boolean
+  last_scraped_at?: string | null
+}
 
-type Section = { id: string; label: string; short: string }
+type RadarTweet = {
+  id: string
+  account_id: string
+  tweet_text: string
+  views: number
+  likes: number
+  reposts: number
+  replies: number
+  performance_score: number
+  avg_views_at_scrape: number
+  posted_at: string | null
+  radar_accounts: { username: string; display_name: string; category: string }
+}
 
-const SECTIONS: Section[] = [
-  { id: 'adspower',      label: 'AdsPower Protocol',                short: '1' },
-  { id: 'golden-rule',   label: 'The Golden Rule',                  short: '2' },
-  { id: 'health-check',  label: 'Account Health Check',             short: '3' },
-  { id: 'warmup',        label: 'New Account Warm-Up',              short: '4' },
-  { id: 'reactivation',  label: 'Established Account Reactivation', short: '5' },
-  { id: 'daily-sop',     label: 'Daily SOP',                        short: '6' },
-  { id: 'caption-rules', label: 'Caption & Content Rules',          short: '7' },
-  { id: 'weekly-review', label: 'Weekly Review',                    short: '8' },
-  { id: 'quick-ref',     label: 'Quick Reference',                  short: '9' },
+type XCreator = {
+  id: string
+  display_name: string
+  x_handle: string
+  voice_profile: VoiceProfile | null
+  voice_last_updated: string | null
+}
+
+type VoiceProfile = {
+  vocabulary: string[]
+  tone: string[]
+  themes: string[]
+  audience_address: string
+  never_says: string[]
+  voice_summary: string
+}
+
+type CaptionLog = {
+  id: string
+  creator_id: string
+  intent: string
+  visual_context: string | null
+  generated_captions: string[]
+  selected_caption: string | null
+  created_at: string
+}
+
+const CATEGORIES = ['Mainstream Creator', 'Gaming/Cosplay', 'Lifestyle/Personality', 'X-Native']
+
+const INTENTS = [
+  { id: 'stop-scroll',          label: 'Stop the Scroll',        desc: 'Hook in the first line. Creates tension that makes someone pause.' },
+  { id: 'push-to-bio',          label: 'Push to Bio',            desc: 'Soft CTA to link in bio. Natural, not salesy. Short.' },
+  { id: 'implicit-engagement',  label: 'Implicit Engagement',    desc: 'Invites replies without asking. No direct CTAs.' },
+  { id: 'parasocial',           label: 'Parasocial',             desc: 'Real and present. A thought, a moment. Builds connection.' },
+  { id: 'tease',                label: 'Tease',                  desc: 'Anticipation for upcoming content. Vague but genuine.' },
 ]
 
-function SectionHeading({ number, title, color = BLUE }: { number: string; title: string; color?: string }) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
-      <div style={{
-        width: 32, height: 32, borderRadius: 8, background: color,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        fontSize: 14, fontWeight: 800, color: '#fff', flexShrink: 0,
-      }}>{number}</div>
-      <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: TEXT }}>{title}</h2>
-    </div>
-  )
+function fmtDate(iso: string | null): string {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-function Card({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) {
-  return (
-    <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10, padding: 20, ...style }}>
-      {children}
-    </div>
-  )
+function daysSince(iso: string | null): number {
+  if (!iso) return 999
+  return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)
 }
 
-function Callout({ color, icon, children }: { color: string; icon: string; children: React.ReactNode }) {
-  return (
-    <div style={{
-      background: `${color}15`, border: `1px solid ${color}40`,
-      borderLeft: `4px solid ${color}`, borderRadius: 8,
-      padding: '14px 18px', margin: '12px 0',
-    }}>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-        <span style={{ fontSize: 18, flexShrink: 0 }}>{icon}</span>
-        <div style={{ color: TEXT, fontSize: 13, lineHeight: 1.6 }}>{children}</div>
-      </div>
-    </div>
-  )
+function truncate(text: string, len: number): string {
+  return text.length <= len ? text : text.slice(0, len) + '…'
 }
 
-function StepList({ steps, color = BLUE }: { steps: string[]; color?: string }) {
-  return (
-    <ol style={{ margin: '10px 0', padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {steps.map((s, i) => (
-        <li key={i} style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-          <div style={{
-            width: 22, height: 22, borderRadius: '50%', background: `${color}20`,
-            border: `1px solid ${color}40`, color, fontSize: 11, fontWeight: 700,
-            display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: 1,
-          }}>{i + 1}</div>
-          <span style={{ color: TEXT, fontSize: 13, lineHeight: 1.5 }}>{s}</span>
-        </li>
-      ))}
-    </ol>
-  )
-}
-
-function BulletList({ items, color = MUTED }: { items: string[]; color?: string }) {
-  return (
-    <ul style={{ margin: '8px 0', padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 }}>
-      {items.map((item, i) => (
-        <li key={i} style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-          <span style={{ color, flexShrink: 0, marginTop: 2 }}>—</span>
-          <span style={{ color: TEXT, fontSize: 13, lineHeight: 1.5 }}>{item}</span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-function Table({ headers, rows }: { headers: string[]; rows: (string | React.ReactNode)[][] }) {
-  return (
-    <div style={{ overflowX: 'auto' }}>
-      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-        <thead>
-          <tr>
-            {headers.map((h, i) => (
-              <th key={i} style={{
-                padding: '8px 12px', textAlign: 'left', color: MUTED,
-                fontWeight: 600, fontSize: 11, textTransform: 'uppercase',
-                letterSpacing: 0.8, borderBottom: `1px solid ${BORDER}`,
-                background: '#0d0d0d',
-              }}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, ri) => (
-            <tr key={ri} style={{ borderBottom: `1px solid ${BORDER}` }}>
-              {row.map((cell, ci) => (
-                <td key={ci} style={{
-                  padding: '9px 12px', color: TEXT, verticalAlign: 'top',
-                  background: ri % 2 === 0 ? CARD : '#0e0e0e',
-                }}>{cell}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-// Session block — colour is always S1/S2/S3, consistent across all phases
-function SessionBlock({ session, label, color, children }: {
-  session: string; label: string; color: string; children: React.ReactNode
+// ── Collapsible section shell ────────────────────────────────────────────────
+function Section({ title, icon, children, defaultOpen = true }: {
+  title: string; icon: string; children: React.ReactNode; defaultOpen?: boolean
 }) {
+  const [open, setOpen] = useState(defaultOpen)
   return (
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-        <div style={{
-          background: color, borderRadius: 6, padding: '4px 12px',
-          fontSize: 11, fontWeight: 800, color: '#fff', textTransform: 'uppercase', letterSpacing: 1,
-        }}>{session}</div>
-        <span style={{ color: TEXT, fontSize: 13, fontWeight: 600 }}>{label}</span>
-      </div>
-      <div style={{
-        paddingLeft: 16, borderLeft: `3px solid ${color}40`,
-        display: 'flex', flexDirection: 'column', gap: 8,
-      }}>
-        {children}
-      </div>
+    <div style={{ border: `1px solid ${BORDER}`, borderRadius: 12, overflow: 'hidden', marginBottom: 20 }}>
+      <button
+        onClick={() => setOpen(o => !o)}
+        style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '16px 20px', background: CARD, border: 'none', cursor: 'pointer', textAlign: 'left' }}
+      >
+        <span style={{ fontSize: 20 }}>{icon}</span>
+        <span style={{ fontSize: 16, fontWeight: 700, color: TEXT, flex: 1 }}>{title}</span>
+        <span style={{ color: MUTED, fontSize: 14, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }}>▼</span>
+      </button>
+      {open && <div style={{ background: BG, padding: '20px' }}>{children}</div>}
     </div>
   )
 }
 
-// Phase container for warm-up / reactivation
-function PhaseContainer({ phase, days, color, children }: {
-  phase: string; days: string; color: string; children: React.ReactNode
-}) {
+// ── Viral Radar ──────────────────────────────────────────────────────────────
+function ViralRadar() {
+  const [accounts, setAccounts]     = useState<RadarAccount[]>([])
+  const [tweets, setTweets]         = useState<RadarTweet[]>([])
+  const [period, setPeriod]         = useState<'this' | 'last'>('this')
+  const [loading, setLoading]       = useState(false)
+  const [scraping, setScraping]     = useState(false)
+  const [scrapeMsg, setScrapeMsg]   = useState('')
+  const [expanded, setExpanded]     = useState<string | null>(null)
+  const [showWatchlist, setShowWatchlist] = useState(false)
+  const [addForm, setAddForm]       = useState({ username: '', display_name: '', category: CATEGORIES[0] })
+  const [adding, setAdding]         = useState(false)
+
+  const loadAccounts = useCallback(() => {
+    fetch('/api/x-ops/accounts').then(r => r.json()).then(d => setAccounts(Array.isArray(d) ? d : []))
+  }, [])
+
+  const loadTweets = useCallback((p: 'this' | 'last') => {
+    setLoading(true)
+    fetch(`/api/x-ops/tweets?period=${p}&limit=10`)
+      .then(r => r.json())
+      .then(d => setTweets(Array.isArray(d) ? d : []))
+      .finally(() => setLoading(false))
+  }, [])
+
+  useEffect(() => { loadAccounts() }, [loadAccounts])
+  useEffect(() => { loadTweets(period) }, [period, loadTweets])
+
+  async function runScrape() {
+    setScraping(true)
+    setScrapeMsg('')
+    const res = await fetch('/api/x-ops/scrape', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}) })
+    const d = await res.json()
+    setScraping(false)
+    if (d.error) {
+      setScrapeMsg(`Error: ${d.error}`)
+    } else {
+      setScrapeMsg(`Scraped ${d.scraped} account(s)${d.errors?.length ? ` · ${d.errors.length} failed` : ''}`)
+      loadTweets(period)
+      loadAccounts()
+    }
+  }
+
+  async function toggleActive(id: string, current: boolean) {
+    const activeCount = accounts.filter(a => a.is_active).length
+    if (!current && activeCount >= 20) { alert('Maximum 20 active accounts'); return }
+    const updated = await fetch(`/api/x-ops/accounts/${id}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ is_active: !current }),
+    }).then(r => r.json())
+    setAccounts(prev => prev.map(a => a.id === id ? updated : a))
+  }
+
+  async function removeAccount(id: string) {
+    if (!confirm('Remove this account from the watchlist?')) return
+    await fetch(`/api/x-ops/accounts/${id}`, { method: 'DELETE' })
+    setAccounts(prev => prev.filter(a => a.id !== id))
+  }
+
+  async function addAccount() {
+    if (!addForm.username.trim()) return
+    setAdding(true)
+    const res = await fetch('/api/x-ops/accounts', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...addForm, username: addForm.username.replace('@', '') }),
+    })
+    const d = await res.json()
+    setAdding(false)
+    if (d.error) { alert(d.error); return }
+    setAccounts(prev => [...prev, d])
+    setAddForm({ username: '', display_name: '', category: CATEGORIES[0] })
+  }
+
+  const lastScraped = accounts.filter(a => a.last_scraped_at).sort((a, b) =>
+    new Date(b.last_scraped_at!).getTime() - new Date(a.last_scraped_at!).getTime()
+  )[0]?.last_scraped_at
+
   return (
-    <div style={{ marginBottom: 20 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-        <div style={{ background: color, borderRadius: 6, padding: '4px 14px', fontSize: 12, fontWeight: 700, color: '#fff' }}>
-          {phase}
-        </div>
-        <span style={{ color: MUTED, fontSize: 12 }}>{days}</span>
-      </div>
-      <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10, padding: '16px 20px' }}>
-        {children}
-      </div>
-    </div>
-  )
-}
-
-function SessionRow({ session, color, tasks }: { session: string; color: string; tasks: string[] }) {
-  return (
-    <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', marginBottom: 10 }}>
-      <div style={{
-        background: `${color}20`, border: `1px solid ${color}40`, borderRadius: 5,
-        padding: '3px 9px', fontSize: 10, fontWeight: 800, color,
-        textTransform: 'uppercase', letterSpacing: 0.8, flexShrink: 0, marginTop: 2,
-      }}>{session}</div>
-      <BulletList items={tasks} />
-    </div>
-  )
-}
-
-export default function XOperationsPage() {
-  const [active, setActive] = useState('adspower')
-
-  return (
-    <div style={{ display: 'flex', height: '100vh', background: BG, color: TEXT, fontFamily: 'sans-serif' }}>
-
-      {/* Left nav */}
-      <div style={{
-        width: 220, flexShrink: 0, borderRight: `1px solid ${BORDER}`,
-        display: 'flex', flexDirection: 'column', padding: '20px 0',
-        overflowY: 'auto',
-      }}>
-        <div style={{ padding: '0 20px 16px', borderBottom: `1px solid ${BORDER}`, marginBottom: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 20 }}>𝕏</span>
-            <div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: TEXT }}>X Operations</div>
-              <div style={{ fontSize: 10, color: MUTED }}>Operations Manual</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Session colour legend */}
-        <div style={{ padding: '10px 20px 14px', borderBottom: `1px solid ${BORDER}`, marginBottom: 8 }}>
-          <div style={{ color: MUTED, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Session Key</div>
-          {[
-            { label: 'Session 1 — Content', color: S1 },
-            { label: 'Session 2 — Engagement', color: S2 },
-            { label: 'Session 3 — Engagement', color: S3 },
-          ].map(s => (
-            <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 5 }}>
-              <div style={{ width: 10, height: 10, borderRadius: 3, background: s.color, flexShrink: 0 }} />
-              <span style={{ color: MUTED, fontSize: 10 }}>{s.label}</span>
-            </div>
+    <div>
+      {/* Controls */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', background: CARD2, borderRadius: 8, border: `1px solid ${BORDER}`, overflow: 'hidden' }}>
+          {(['this', 'last'] as const).map(p => (
+            <button key={p} onClick={() => setPeriod(p)}
+              style={{ padding: '8px 18px', border: 'none', background: period === p ? PURPLE : 'transparent', color: period === p ? '#fff' : MUTED, cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>
+              {p === 'this' ? 'This week' : 'Last week'}
+            </button>
           ))}
         </div>
-
-        {SECTIONS.map(s => (
-          <button key={s.id} onClick={() => setActive(s.id)} style={{
-            display: 'flex', alignItems: 'center', gap: 10,
-            padding: '9px 20px', background: active === s.id ? '#1a1a1a' : 'none',
-            border: 'none', cursor: 'pointer', textAlign: 'left', width: '100%',
-            borderLeft: active === s.id ? `3px solid ${BLUE}` : '3px solid transparent',
-          }}>
-            <div style={{
-              width: 20, height: 20, borderRadius: 5, flexShrink: 0,
-              background: active === s.id ? BLUE : '#222',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 10, fontWeight: 700, color: active === s.id ? '#fff' : MUTED,
-            }}>{s.short}</div>
-            <span style={{ fontSize: 12, color: active === s.id ? TEXT : MUTED, fontWeight: active === s.id ? 600 : 400 }}>
-              {s.label}
-            </span>
+        <div style={{ flex: 1 }} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {lastScraped && <span style={{ fontSize: 12, color: MUTED }}>Last scraped: {fmtDate(lastScraped)}</span>}
+          <button onClick={runScrape} disabled={scraping}
+            style={{ padding: '8px 16px', background: scraping ? CARD2 : PURPLE, color: '#fff', border: 'none', borderRadius: 8, cursor: scraping ? 'default' : 'pointer', fontSize: 13, fontWeight: 600 }}>
+            {scraping ? 'Scraping…' : '▶ Run scrape now'}
           </button>
-        ))}
+        </div>
       </div>
+      {scrapeMsg && <div style={{ marginBottom: 12, fontSize: 13, color: scrapeMsg.startsWith('Error') ? RED : GREEN }}>{scrapeMsg}</div>}
 
-      {/* Content */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '28px 36px', maxWidth: 820 }}>
-
-        {/* ── Section 1: AdsPower ── */}
-        {active === 'adspower' && (
-          <div>
-            <SectionHeading number="1" title="AdsPower Protocol" color={ORANGE} />
-            <Callout color={ORANGE} icon="⚠️">
-              <strong>This protocol governs every single session.</strong> Follow it before touching any account, every day, with no exceptions.
-            </Callout>
-            <p style={{ color: MUTED, fontSize: 13, lineHeight: 1.7, marginBottom: 20 }}>
-              AdsPower is the anti-detect browser used to manage all X accounts simultaneously. Each creator has their own isolated browser profile with its own dedicated proxy. This keeps accounts separate and prevents X from detecting that multiple accounts are being operated from the same device.
-            </p>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-              <Card>
-                <div style={{ color: GREEN, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 12 }}>Opening an Account</div>
-                <StepList color={GREEN} steps={[
-                  'Open AdsPower',
-                  'Find the profile for the account you are about to work on',
-                  'Hit Refresh on that profile before opening — every single time, even if you just closed another profile',
-                  'Open the profile and begin working on the account',
-                  'Complete all tasks for that account in full before moving on',
-                ]} />
-              </Card>
-              <Card>
-                <div style={{ color: RED, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 12 }}>Closing an Account</div>
-                <StepList color={RED} steps={[
-                  'Finish all tasks for the current account',
-                  'Close the browser profile inside AdsPower completely — do not just minimise it',
-                  'Rotate the proxy on that profile if prompted',
-                  'Hit Refresh on the next profile before opening it',
-                  'Never have two profiles open at the same time',
-                ]} />
-              </Card>
-            </div>
-
-            <Callout color={ORANGE} icon="🔁">
-              <strong>The sequence — every session, every day:</strong>
-              <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                {['Refresh', 'Open', 'Work', 'Close', 'Next'].map((step, i, arr) => (
-                  <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ background: ORANGE, color: '#fff', borderRadius: 5, padding: '2px 8px', fontSize: 12, fontWeight: 700 }}>{step}</span>
-                    {i < arr.length - 1 && <span style={{ color: MUTED }}>→</span>}
-                  </span>
-                ))}
+      {/* Top 10 digest */}
+      {loading ? (
+        <div style={{ color: MUTED, fontSize: 14, textAlign: 'center', padding: 40 }}>Loading…</div>
+      ) : tweets.length === 0 ? (
+        <div style={{ color: MUTED, fontSize: 14, textAlign: 'center', padding: 40, border: `1px dashed ${BORDER}`, borderRadius: 10 }}>
+          Add accounts to your watchlist and run your first scrape to populate Viral Radar.
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {tweets.map((t, i) => {
+            const pct = t.performance_score
+            const pctOver = pct - 100
+            const isExpanded = expanded === t.id
+            return (
+              <div key={t.id} style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10, padding: '12px 16px' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+                  <div style={{ fontSize: 12, color: MUTED, fontWeight: 700, minWidth: 20 }}>{i + 1}</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: TEXT }}>@{t.radar_accounts?.username}</span>
+                      <span style={{ fontSize: 11, color: MUTED, background: '#1a1a1a', padding: '2px 8px', borderRadius: 4 }}>{t.radar_accounts?.category}</span>
+                    </div>
+                    <div
+                      onClick={() => setExpanded(isExpanded ? null : t.id)}
+                      style={{ fontSize: 13, color: TEXT, lineHeight: 1.5, cursor: 'pointer', marginBottom: 8 }}
+                    >
+                      {isExpanded ? t.tweet_text : truncate(t.tweet_text, 100)}
+                      {t.tweet_text.length > 100 && (
+                        <span style={{ color: PURPLE, marginLeft: 4, fontSize: 12 }}>{isExpanded ? ' less' : ' more'}</span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12, color: MUTED }}>
+                      {t.views > 0 && <span>👁 {t.views.toLocaleString()}</span>}
+                      <span>❤️ {t.likes.toLocaleString()}</span>
+                      <span>🔁 {t.reposts.toLocaleString()}</span>
+                      {t.avg_views_at_scrape > 0 && <span style={{ color: MUTED }}>avg {t.avg_views_at_scrape.toLocaleString()} views</span>}
+                      <span style={{ color: GREEN, fontWeight: 700 }}>
+                        {pctOver >= 0 ? `+${pctOver}%` : `${pctOver}%`} above avg
+                      </span>
+                      <span>{fmtDate(t.posted_at)}</span>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </Callout>
-          </div>
-        )}
+            )
+          })}
+        </div>
+      )}
 
-        {/* ── Section 2: Golden Rule ── */}
-        {active === 'golden-rule' && (
+      {/* Watchlist manager */}
+      <div style={{ marginTop: 24 }}>
+        <button onClick={() => setShowWatchlist(o => !o)}
+          style={{ background: 'none', border: `1px solid ${BORDER}`, borderRadius: 8, padding: '8px 16px', color: MUTED, cursor: 'pointer', fontSize: 13, marginBottom: showWatchlist ? 16 : 0 }}>
+          {showWatchlist ? '▲' : '▼'} Watchlist ({accounts.filter(a => a.is_active).length}/{accounts.length} active)
+        </button>
+        {showWatchlist && (
           <div>
-            <SectionHeading number="2" title="The Golden Rule" color={RED} />
-            <div style={{
-              background: `${RED}18`, border: `2px solid ${RED}`,
-              borderRadius: 12, padding: '24px 28px', marginBottom: 24,
-              textAlign: 'center',
-            }}>
-              <div style={{ fontSize: 28, marginBottom: 8 }}>🚫</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: RED, marginBottom: 8 }}>
-                Never engage with NSFW content on any account. Ever.
-              </div>
-              <div style={{ color: '#ccc', fontSize: 13 }}>
-                This is not a guideline. It is an absolute rule with no exceptions.
-              </div>
-            </div>
-
-            <Card style={{ marginBottom: 16 }}>
-              <div style={{ color: AMBER, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 10 }}>Why This Matters</div>
-              <p style={{ color: TEXT, fontSize: 13, lineHeight: 1.7, margin: 0 }}>
-                X tracks everything you interact with. Liking, replying to, retweeting, or even spending time on posts flagged as sensitive will associate your account with that content and trigger your account to be flagged as sensitive too — which destroys your reach and can lock the account permanently.
-              </p>
-            </Card>
-
-            <Card>
-              <div style={{ color: GREEN, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 10 }}>Rules for Every Interaction</div>
-              <BulletList items={[
-                'Every interaction — comments, likes, replies, quote tweets, follows — must be on fully SFW content only',
-                'SFW means: cosplay posts, gaming posts, anime posts, fandom discussion, general posts',
-                'If a post has a sensitive content warning — skip it, no exceptions',
-                'If a creator\'s page is primarily NSFW — do not engage with them at all, even if one post looks clean on the surface',
-                'When in doubt, skip it and move on',
-              ]} />
-            </Card>
-          </div>
-        )}
-
-        {/* ── Section 3: Health Check ── */}
-        {active === 'health-check' && (
-          <div>
-            <SectionHeading number="3" title="Account Health Check" color={GREEN} />
-            <Callout color={GREEN} icon="📋">
-              Run this first thing every day before any posting or engagement begins.
-            </Callout>
-
-            <Card style={{ marginBottom: 16 }}>
-              <div style={{ color: GREEN, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 12 }}>Daily Check — For Each Account</div>
-              <StepList color={GREEN} steps={[
-                'Go to Settings → Privacy & Safety → Your Posts',
-                'Check whether the sensitive content toggle is grey and unclickable',
-                'If it is clickable and active — the account is healthy, proceed',
-                'If it is grey and cannot be clicked — the account has been flagged as sensitive',
-                'If flagged: stop all activity on that account immediately and follow the Recovery Protocol below',
-              ]} />
-            </Card>
-
-            <div style={{ marginTop: 20 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-                <div style={{ background: RED, borderRadius: 6, padding: '3px 10px', fontSize: 12, fontWeight: 700, color: '#fff' }}>Recovery Protocol</div>
-                <span style={{ color: MUTED, fontSize: 12 }}>Flagged Account</span>
-              </div>
-              <Callout color={RED} icon="🚨">
-                <strong>Flag to Hamish immediately when recovery begins and when it ends.</strong> While an account is in recovery, redistribute effort across the remaining healthy accounts.
-              </Callout>
-              <Card>
-                <StepList color={RED} steps={[
-                  'Delete the last 10 posts',
-                  'Change the profile picture',
-                  'Remove the bio link',
-                  'Post nothing for 7 full days',
-                  'Scroll the feed for 10 minutes every day during the blackout',
-                  'Unfollow anyone posting NSFW content',
-                  'After 7 days: 1–2 engagements per day with fully SFW accounts only',
-                  'Re-check the sensitive content toggle — if now clickable, begin a gradual return starting at Phase 2 of the warm-up ramp',
-                  'Flag account status to Hamish immediately when recovery begins and when it ends',
-                ]} />
-              </Card>
-            </div>
-          </div>
-        )}
-
-        {/* ── Section 4: Warm-Up ── */}
-        {active === 'warmup' && (
-          <div>
-            <SectionHeading number="4" title="New Account Warm-Up" color={PURPLE} />
-            <p style={{ color: MUTED, fontSize: 13, lineHeight: 1.7, marginBottom: 8 }}>
-              Every new account must go through this phased warm-up before moving to the full daily schedule. The three-session structure runs at every phase — only the volumes change.
-            </p>
-
-            {/* Session legend inline */}
-            <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap' }}>
-              {[{ label: 'Session 1 — Content', color: S1 }, { label: 'Session 2 — Engagement', color: S2 }, { label: 'Session 3 — Engagement', color: S3 }].map(s => (
-                <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 6, background: `${s.color}15`, border: `1px solid ${s.color}30`, borderRadius: 6, padding: '4px 10px' }}>
-                  <div style={{ width: 8, height: 8, borderRadius: 2, background: s.color }} />
-                  <span style={{ color: s.color, fontSize: 11, fontWeight: 600 }}>{s.label}</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 16 }}>
+              {accounts.map(a => (
+                <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 8 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: TEXT, flex: 1 }}>@{a.username}</span>
+                  <span style={{ fontSize: 12, color: MUTED, flex: 1 }}>{a.display_name}</span>
+                  <span style={{ fontSize: 11, color: MUTED, background: '#1a1a1a', padding: '2px 8px', borderRadius: 4 }}>{a.category}</span>
+                  <button onClick={() => toggleActive(a.id, a.is_active)}
+                    style={{ padding: '4px 12px', borderRadius: 6, border: 'none', background: a.is_active ? '#16a34a22' : '#1a1a1a', color: a.is_active ? GREEN : MUTED, cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
+                    {a.is_active ? 'Active' : 'Inactive'}
+                  </button>
+                  <button onClick={() => removeAccount(a.id)}
+                    style={{ background: 'none', border: 'none', color: RED, cursor: 'pointer', fontSize: 16, padding: '0 4px' }}>✕</button>
                 </div>
               ))}
             </div>
-
-            <PhaseContainer phase="Phase 1" days="Days 1–7" color={BLUE}>
-              <div style={{ color: MUTED, fontSize: 12, marginBottom: 12 }}>Goal: Make the account look like a real, active person before anything promotional happens.</div>
-              <SessionRow session="S1" color={S1} tasks={[
-                'No posts. Set up profile fully — profile picture, banner, bio, display name. No bio link yet',
-                'Follow 10–20 SFW accounts in the cosplay, anime, and gaming space',
-                'Scroll the feed for 10–15 minutes',
-              ]} />
-              <SessionRow session="S2" color={S2} tasks={[
-                '1–2 genuine SFW comments on cosplay or anime posts. Keep them natural. No selling',
-                'No like strategy yet',
-              ]} />
-              <SessionRow session="S3" color={S3} tasks={[
-                '1 SFW comment',
-                'No like strategy yet',
-              ]} />
-              <div style={{ background: `${RED}10`, border: `1px solid ${RED}30`, borderRadius: 6, padding: '8px 12px', marginTop: 8 }}>
-                <span style={{ color: RED, fontSize: 11, fontWeight: 700 }}>Avoid: </span>
-                <span style={{ color: '#ccc', fontSize: 12 }}>Posting anything. Adding a bio link. Engaging with anything NSFW. Following more than 20 accounts total this week.</span>
-              </div>
-            </PhaseContainer>
-
-            <PhaseContainer phase="Phase 2" days="Days 8–14" color={GREEN}>
-              <div style={{ color: MUTED, fontSize: 12, marginBottom: 12 }}>Goal: Introduce the creator's presence naturally as a cosplay account, not a promotional one.</div>
-              <SessionRow session="S1" color={S1} tasks={[
-                'Schedule 1 post — SFW hook content only. Character reveals, outfit photos, fandom reactions. Nothing suggestive',
-                'No bio link yet',
-              ]} />
-              <SessionRow session="S2" color={S2} tasks={[
-                '2–3 SFW comments on other creators\' posts',
-                'Like strategy — 5 people (1 like on their reply to a similar creator\'s post, 1 like on their most recent tweet) = 10 likes',
-              ]} />
-              <SessionRow session="S3" color={S3} tasks={[
-                '2 SFW comments',
-                'No like strategy',
-              ]} />
-              <div style={{ background: `${RED}10`, border: `1px solid ${RED}30`, borderRadius: 6, padding: '8px 12px', marginTop: 8 }}>
-                <span style={{ color: RED, fontSize: 11, fontWeight: 700 }}>Avoid: </span>
-                <span style={{ color: '#ccc', fontSize: 12 }}>More than 1 post per day. NSFW engagement. Adding the bio link. Quote tweeting or any promotional push.</span>
-              </div>
-            </PhaseContainer>
-
-            <PhaseContainer phase="Phase 3" days="Days 15–21" color={AMBER}>
-              <div style={{ color: MUTED, fontSize: 12, marginBottom: 12 }}>Goal: Move toward the full daily schedule. Introduce the bio link.</div>
-              <SessionRow session="S1" color={S1} tasks={[
-                'Schedule 2 posts — 1 hook image or video, 1 text tweet (character poll, hot take, or in-character line)',
-                'Add the landing page link to the bio this week. Never a direct OF link — always the landing page',
-              ]} />
-              <SessionRow session="S2" color={S2} tasks={[
-                '3–4 SFW comments on other creators\' posts',
-                'Like strategy — 7–8 people = 14–16 likes',
-              ]} />
-              <SessionRow session="S3" color={S3} tasks={[
-                '3–4 SFW comments',
-                'Like strategy — 3 people = 6 likes',
-              ]} />
-              <div style={{ background: `${RED}10`, border: `1px solid ${RED}30`, borderRadius: 6, padding: '8px 12px', marginTop: 8 }}>
-                <span style={{ color: RED, fontSize: 11, fontWeight: 700 }}>Avoid: </span>
-                <span style={{ color: '#ccc', fontSize: 12 }}>Jumping to 3 posts before Phase 4. Any NSFW engagement.</span>
-              </div>
-            </PhaseContainer>
-
-            <PhaseContainer phase="Phase 4" days="Day 22+" color={ORANGE}>
-              <div style={{ color: MUTED, fontSize: 12, marginBottom: 12 }}>Goal: Fully operational at maximum daily output. Same as the full daily SOP.</div>
-              <SessionRow session="S1" color={S1} tasks={[
-                '3 posts — hook image/video × 2, text tweet (rotating format)',
-              ]} />
-              <SessionRow session="S2" color={S2} tasks={[
-                '5 SFW comments on other creators\' posts',
-                'Like strategy — 10 people = 20 likes',
-              ]} />
-              <SessionRow session="S3" color={S3} tasks={[
-                '5 SFW comments',
-                'Like strategy — 10 people = 20 likes',
-              ]} />
-            </PhaseContainer>
+            {accounts.filter(a => a.is_active).length >= 20 && (
+              <div style={{ color: AMBER, fontSize: 13, marginBottom: 12 }}>⚠ Maximum 20 active accounts reached.</div>
+            )}
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <input value={addForm.username} onChange={e => setAddForm(f => ({ ...f, username: e.target.value }))}
+                placeholder="@handle" style={inputStyle} />
+              <input value={addForm.display_name} onChange={e => setAddForm(f => ({ ...f, display_name: e.target.value }))}
+                placeholder="Display name" style={inputStyle} />
+              <select value={addForm.category} onChange={e => setAddForm(f => ({ ...f, category: e.target.value }))}
+                style={{ ...inputStyle, width: 'auto' }}>
+                {CATEGORIES.map(c => <option key={c}>{c}</option>)}
+              </select>
+              <button onClick={addAccount} disabled={adding || !addForm.username.trim()}
+                style={{ padding: '9px 18px', background: PURPLE, color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>
+                {adding ? 'Adding…' : '+ Add account'}
+              </button>
+            </div>
           </div>
         )}
+      </div>
+    </div>
+  )
+}
 
-        {/* ── Section 5: Reactivation ── */}
-        {active === 'reactivation' && (
-          <div>
-            <SectionHeading number="5" title="Established Account Reactivation" color={AMBER} />
-            <p style={{ color: MUTED, fontSize: 13, lineHeight: 1.7, marginBottom: 20 }}>
-              For accounts that already exist — a creator's existing account or a backup account handed over. Same three-session structure, compressed ramp.
-            </p>
+// ── Caption Generator ────────────────────────────────────────────────────────
+function CaptionGenerator() {
+  const [creators, setCreators]       = useState<XCreator[]>([])
+  const [selectedId, setSelectedId]   = useState<string>('')
+  const [intent, setIntent]           = useState(INTENTS[0].id)
+  const [visualCtx, setVisualCtx]     = useState('')
+  const [generating, setGenerating]   = useState(false)
+  const [captions, setCaptions]       = useState<string[]>([])
+  const [logId, setLogId]             = useState<string | null>(null)
+  const [copied, setCopied]           = useState<number | null>(null)
+  const [refreshing, setRefreshing]   = useState(false)
+  const [refreshMsg, setRefreshMsg]   = useState('')
+  const [showProfile, setShowProfile] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
+  const [history, setHistory]         = useState<CaptionLog[]>([])
+  const [genError, setGenError]       = useState('')
+  const [showAddCreator, setShowAddCreator] = useState(false)
+  const [newCreator, setNewCreator]   = useState({ display_name: '', x_handle: '' })
+  const [adding, setAdding]           = useState(false)
 
-            <Card style={{ marginBottom: 20 }}>
-              <div style={{ color: AMBER, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 12 }}>Step 1 — Audit the Account on Day 1</div>
-              <BulletList items={[
-                'Run the health check — if flagged, go to Recovery Protocol (Section 3)',
-                'Scroll last 50 posts — delete any NSFW posts or posts with direct OF links',
-                'Unfollow any primarily NSFW accounts',
-                'Update profile picture, banner, bio with landing page link',
-              ]} />
-            </Card>
+  const creator = creators.find(c => c.id === selectedId) ?? null
 
-            <div style={{ color: TEXT, fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Step 2 — Reactivation Ramp</div>
+  useEffect(() => {
+    fetch('/api/x-ops/creators').then(r => r.json()).then(d => {
+      const list = Array.isArray(d) ? d : []
+      setCreators(list)
+      if (list.length > 0 && !selectedId) setSelectedId(list[0].id)
+    })
+  }, [])
 
-            <PhaseContainer phase="Days 1–2" days="Reactivation start" color={BLUE}>
-              <SessionRow session="S1" color={S1} tasks={[
-                'Schedule 1 post (SFW only)',
-                'Complete the Day 1 audit and clean (delete NSFW, update profile)',
-              ]} />
-              <SessionRow session="S2" color={S2} tasks={[
-                '2–3 SFW comments',
-                'Like strategy — 5 people = 10 likes',
-              ]} />
-              <SessionRow session="S3" color={S3} tasks={[
-                '2 SFW comments',
-                'No like strategy',
-              ]} />
-            </PhaseContainer>
+  useEffect(() => {
+    if (!selectedId) return
+    fetch(`/api/x-ops/captions?creator_id=${selectedId}`).then(r => r.json()).then(d => setHistory(Array.isArray(d) ? d : []))
+  }, [selectedId])
 
-            <PhaseContainer phase="Days 3–4" days="Ramping up" color={AMBER}>
-              <SessionRow session="S1" color={S1} tasks={['Schedule 2 posts']} />
-              <SessionRow session="S2" color={S2} tasks={[
-                '4–5 SFW comments',
-                'Like strategy — 8 people = 16 likes',
-              ]} />
-              <SessionRow session="S3" color={S3} tasks={[
-                '3–4 SFW comments',
-                'Like strategy — 4 people = 8 likes',
-              ]} />
-            </PhaseContainer>
+  async function refreshVoice() {
+    if (!creator) return
+    setRefreshing(true)
+    setRefreshMsg('')
+    const res = await fetch('/api/x-ops/creators', {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: creator.id, action: 'refresh_voice' }),
+    })
+    const d = await res.json()
+    setRefreshing(false)
+    if (d.error) { setRefreshMsg(`Error: ${d.error}`); return }
+    setCreators(prev => prev.map(c => c.id === creator.id ? d : c))
+    setRefreshMsg('Voice profile updated')
+  }
 
-            <PhaseContainer phase="Days 5–7" days="Full schedule" color={GREEN}>
-              <div style={{ color: MUTED, fontSize: 12, marginBottom: 10 }}>Full schedule as per the Daily SOP. No further ramp-up needed from Day 7.</div>
-              <SessionRow session="S1" color={S1} tasks={['3 posts — hook, conversion, text tweet']} />
-              <SessionRow session="S2" color={S2} tasks={['5 SFW comments', 'Like strategy — 10 people = 20 likes']} />
-              <SessionRow session="S3" color={S3} tasks={['5 SFW comments', 'Like strategy — 10 people = 20 likes']} />
-            </PhaseContainer>
+  async function generate() {
+    if (!creator) return
+    setGenerating(true)
+    setGenError('')
+    setCaptions([])
+    const res = await fetch('/api/x-ops/captions', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ creator_id: creator.id, intent, visual_context: visualCtx || undefined }),
+    })
+    const d = await res.json()
+    setGenerating(false)
+    if (d.error) { setGenError(d.error); return }
+    setCaptions(d.captions ?? [])
+    setLogId(d.log_id ?? null)
+    // Refresh history
+    fetch(`/api/x-ops/captions?creator_id=${creator.id}`).then(r => r.json()).then(hd => setHistory(Array.isArray(hd) ? hd : []))
+  }
 
-            <Callout color={AMBER} icon="💡">
-              If the account was recently active and healthy, compress the ramp to 3–4 days instead of 7.
-            </Callout>
+  function copyCaption(text: string, idx: number) {
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(idx)
+      setTimeout(() => setCopied(null), 2000)
+      if (logId) {
+        fetch('/api/x-ops/captions', {
+          method: 'PATCH', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ log_id: logId, selected_caption: text }),
+        })
+      }
+    })
+  }
+
+  async function addCreator() {
+    if (!newCreator.display_name || !newCreator.x_handle) return
+    setAdding(true)
+    const res = await fetch('/api/x-ops/creators', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...newCreator, x_handle: newCreator.x_handle.replace('@', '') }),
+    })
+    const d = await res.json()
+    setAdding(false)
+    if (d.error) { alert(d.error); return }
+    setCreators(prev => [...prev, d])
+    setSelectedId(d.id)
+    setNewCreator({ display_name: '', x_handle: '' })
+    setShowAddCreator(false)
+  }
+
+  const vp = creator?.voice_profile as VoiceProfile | null
+  const staleVoice = daysSince(creator?.voice_last_updated ?? null) >= 30
+
+  return (
+    <div>
+      {/* Creator selector */}
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 20, flexWrap: 'wrap' }}>
+        <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setCaptions([]); setLogId(null) }}
+          style={{ ...inputStyle, minWidth: 180 }}>
+          {creators.map(c => <option key={c.id} value={c.id}>{c.display_name} (@{c.x_handle})</option>)}
+        </select>
+        {creator && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {creator.voice_last_updated ? (
+              <span style={{ fontSize: 12, color: staleVoice ? AMBER : MUTED }}>
+                {staleVoice && '⚠ '}Voice: {fmtDate(creator.voice_last_updated)}
+              </span>
+            ) : (
+              <span style={{ fontSize: 12, color: RED }}>No voice profile</span>
+            )}
+            <button onClick={refreshVoice} disabled={refreshing}
+              style={{ padding: '5px 12px', background: '#1a1a1a', color: MUTED, border: `1px solid ${BORDER}`, borderRadius: 6, cursor: refreshing ? 'default' : 'pointer', fontSize: 12 }}>
+              {refreshing ? 'Refreshing…' : '↺ Refresh'}
+            </button>
           </div>
         )}
+        <button onClick={() => setShowAddCreator(o => !o)}
+          style={{ padding: '7px 14px', background: 'none', border: `1px solid ${BORDER}`, borderRadius: 8, color: MUTED, cursor: 'pointer', fontSize: 13 }}>
+          + Add creator
+        </button>
+      </div>
+      {refreshMsg && <div style={{ fontSize: 13, color: refreshMsg.startsWith('Error') ? RED : GREEN, marginBottom: 12 }}>{refreshMsg}</div>}
 
-        {/* ── Section 6: Daily SOP ── */}
-        {active === 'daily-sop' && (
-          <div>
-            <SectionHeading number="6" title="Daily SOP" color={BLUE} />
+      {/* Add creator form */}
+      {showAddCreator && (
+        <div style={{ background: CARD2, border: `1px solid ${BORDER}`, borderRadius: 10, padding: 16, marginBottom: 20, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <input value={newCreator.display_name} onChange={e => setNewCreator(f => ({ ...f, display_name: e.target.value }))}
+            placeholder="Display name" style={inputStyle} />
+          <input value={newCreator.x_handle} onChange={e => setNewCreator(f => ({ ...f, x_handle: e.target.value }))}
+            placeholder="@handle" style={inputStyle} />
+          <button onClick={addCreator} disabled={adding}
+            style={{ padding: '9px 18px', background: PURPLE, color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>
+            {adding ? 'Adding…' : 'Add'}
+          </button>
+          <button onClick={() => setShowAddCreator(false)}
+            style={{ padding: '9px 14px', background: 'none', border: `1px solid ${BORDER}`, borderRadius: 8, color: MUTED, cursor: 'pointer', fontSize: 13 }}>
+            Cancel
+          </button>
+        </div>
+      )}
 
-            <Callout color={BLUE} icon="📋">
-              Three sessions per day, every day, across all 5 accounts. The session structure never changes — only the volumes change during warm-up.
-            </Callout>
-
-            {/* Pre-start */}
-            <Card style={{ marginBottom: 20 }}>
-              <div style={{ color: MUTED, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10 }}>Pre-Start — Before Any Session</div>
-              <div style={{ color: TEXT, fontSize: 13, lineHeight: 1.6 }}>
-                Run the health check on all 5 accounts. Follow AdsPower protocol — Refresh → Open → Work → Close → Next — for every account, every session.
+      {/* Voice profile panel */}
+      {creator && vp && (
+        <div style={{ marginBottom: 20 }}>
+          <button onClick={() => setShowProfile(o => !o)}
+            style={{ background: 'none', border: `1px solid ${BORDER}`, borderRadius: 8, padding: '8px 16px', color: MUTED, cursor: 'pointer', fontSize: 13, marginBottom: showProfile ? 12 : 0 }}>
+            {showProfile ? '▲' : '▼'} Voice profile
+          </button>
+          {showProfile && (
+            <div style={{ background: CARD2, border: `1px solid ${BORDER}`, borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div>
+                <span style={{ fontSize: 11, color: MUTED, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1 }}>Tone</span>
+                <div style={{ marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {vp.tone?.map(t => <span key={t} style={{ background: '#1a1a1a', border: `1px solid ${BORDER}`, padding: '3px 10px', borderRadius: 20, fontSize: 12, color: TEXT }}>{t}</span>)}
+                </div>
               </div>
-            </Card>
+              <div>
+                <span style={{ fontSize: 11, color: MUTED, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1 }}>Themes</span>
+                <div style={{ marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {vp.themes?.map(t => <span key={t} style={{ background: '#1a1a1a', border: `1px solid ${BORDER}`, padding: '3px 10px', borderRadius: 20, fontSize: 12, color: TEXT }}>{t}</span>)}
+                </div>
+              </div>
+              <div>
+                <span style={{ fontSize: 11, color: MUTED, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1 }}>Vocabulary</span>
+                <div style={{ marginTop: 4, fontSize: 13, color: MUTED }}>{vp.vocabulary?.join(', ')}</div>
+              </div>
+              <div>
+                <span style={{ fontSize: 11, color: MUTED, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1 }}>Addresses fans as</span>
+                <div style={{ marginTop: 4, fontSize: 13, color: TEXT }}>{vp.audience_address}</div>
+              </div>
+              <div>
+                <span style={{ fontSize: 11, color: MUTED, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1 }}>Never says</span>
+                <div style={{ marginTop: 4, fontSize: 13, color: MUTED }}>{vp.never_says?.join(', ')}</div>
+              </div>
+              <div>
+                <span style={{ fontSize: 11, color: MUTED, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1 }}>Summary</span>
+                <div style={{ marginTop: 4, fontSize: 13, color: TEXT, lineHeight: 1.6 }}>{vp.voice_summary}</div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
-            {/* Session 1 */}
-            <SessionBlock session="Session 1" label="Morning — Content Scheduling" color={S1}>
-              <Card>
-                <div style={{ color: S1, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>All 5 accounts — Schedule all 3 posts</div>
-                <BulletList items={[
-                  'Post 1 — Image or video hook. Use the creator\'s best SFW content. Caption must stop the scroll: reaction bait, humour, in-character line, or curiosity gap',
-                  'Post 2 — Image or video hook. Same goal as Post 1 — capture attention and stop the scroll. Different content, same energy. Strong caption, no promotional angle',
-                  'Post 3 — Text tweet using a rotating format: character poll, hot take, this or that, in-character line, or fandom reaction',
-                  'Posts can go out in any order but must be spaced throughout the day',
-                ]} />
-                <Callout color={S1} icon="✍️">
-                  <strong>Captions are written first, content chosen second. This is non-negotiable.</strong> Do not grab a good image and slap a generic caption on it.
-                </Callout>
-              </Card>
-            </SessionBlock>
+      {/* Intent selector */}
+      <div style={{ marginBottom: 16 }}>
+        <div style={{ fontSize: 12, color: MUTED, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10 }}>Intent</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {INTENTS.map(it => (
+            <button key={it.id} onClick={() => setIntent(it.id)}
+              style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '12px 16px', background: intent === it.id ? '#1a1033' : CARD, border: `1px solid ${intent === it.id ? PURPLE : BORDER}`, borderRadius: 10, cursor: 'pointer', textAlign: 'left' }}>
+              <div style={{ width: 10, height: 10, borderRadius: '50%', background: intent === it.id ? PURPLE : '#333', marginTop: 3, flexShrink: 0 }} />
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: intent === it.id ? '#c4b5fd' : TEXT, marginBottom: 3 }}>{it.label}</div>
+                <div style={{ fontSize: 12, color: MUTED }}>{it.desc}</div>
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
 
-            {/* Session 2 */}
-            <SessionBlock session="Session 2" label="Midday — First Engagement Block" color={S2}>
-              <Card>
-                <div style={{ color: S2, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Timed to when first posts go live — All 5 accounts</div>
-                <BulletList items={[
-                  '5 SFW comments per account on other creators\' posts — genuine, in-character, something that reads as a person. A reaction, a funny line, agreement. Only SFW posts. Prioritise posts gaining traction right now',
-                  'Like strategy — 10 people per account: find a post from a similar cosplay creator within the last 5 hours, go to the comment section, scan for male users (by profile picture or username), skip female-presenting accounts',
-                  'For each male user: like their reply on that post, then open their profile and like their most recent tweet. If no tweets, skip',
-                  '10 people × 2 likes = 20 likes per account',
-                ]} />
-                <Callout color={S2} icon="💡">
-                  Male fans with smaller accounts receive a like notification from an attractive female creator and will almost always visit the profile and frequently follow. This is one of the highest-converting low-effort tactics in the entire strategy.
-                </Callout>
-              </Card>
-            </SessionBlock>
+      {/* Visual context */}
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ fontSize: 12, color: MUTED, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Visual context (optional)</div>
+        <input value={visualCtx} onChange={e => setVisualCtx(e.target.value)}
+          placeholder="e.g. cosplay set, candid photo, video clip"
+          style={{ ...inputStyle, width: '100%' }} />
+      </div>
 
-            {/* Session 3 */}
-            <SessionBlock session="Session 3" label="Afternoon / Evening — Second Engagement Block" color={S3}>
-              <Card style={{ marginBottom: 10 }}>
-                <div style={{ color: S3, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>Timed to when later posts go live — All 5 accounts</div>
-                <BulletList items={[
-                  '5 more SFW comments per account — same rules as Session 2',
-                  'Like strategy — another 10 people per account = 20 more likes per account',
-                  'Competitor follower poaching: go to the reply sections of the top 3–5 competitor accounts, find users who engaged in the last 24–48 hours, follow and like one of their recent posts. Max 20–30 new follows per account per day',
-                  'Pre-schedule tomorrow\'s Session 1 content where possible — keeps the morning block lighter',
-                ]} />
-              </Card>
-              <Callout color={RED} icon="🚩">
-                <strong>Flag to Hamish:</strong> Any account showing health issues. Any post significantly overperforming (10x normal engagement). Any issue with AdsPower, proxies, or account access.
-              </Callout>
-            </SessionBlock>
+      {/* Generate button */}
+      <button onClick={generate} disabled={generating || !creator || !creator.voice_profile}
+        style={{ width: '100%', padding: '13px', background: (generating || !creator?.voice_profile) ? '#1a1a1a' : PURPLE, color: '#fff', border: 'none', borderRadius: 10, cursor: (generating || !creator?.voice_profile) ? 'default' : 'pointer', fontSize: 15, fontWeight: 700, marginBottom: 16 }}>
+        {generating ? 'Generating…' : !creator?.voice_profile ? 'Refresh voice profile first' : 'Generate captions'}
+      </button>
+      {genError && <div style={{ color: RED, fontSize: 13, marginBottom: 12 }}>{genError}</div>}
 
-            {/* Daily totals */}
-            <Card style={{ background: '#0d0d0d', border: `1px solid ${BORDER}` }}>
-              <div style={{ color: TEXT, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 12 }}>Daily Totals — Per Account at Full Schedule</div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
-                {[
-                  { label: 'Posts', value: '3', color: S1 },
-                  { label: 'Comments', value: '10', color: S2 },
-                  { label: 'People liked', value: '20', color: S3 },
-                  { label: 'Likes placed', value: '40', color: AMBER },
-                ].map(item => (
-                  <div key={item.label} style={{ textAlign: 'center', background: `${item.color}10`, border: `1px solid ${item.color}30`, borderRadius: 8, padding: '12px 8px' }}>
-                    <div style={{ fontSize: 24, fontWeight: 800, color: item.color }}>{item.value}</div>
-                    <div style={{ fontSize: 10, color: MUTED, marginTop: 2 }}>{item.label}</div>
+      {/* Caption output */}
+      {captions.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
+          {captions.map((cap, i) => (
+            <div key={i} style={{ background: CARD2, border: `1px solid ${BORDER}`, borderRadius: 10, padding: '14px 16px', display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+              <div style={{ flex: 1, fontSize: 14, color: TEXT, lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>{cap}</div>
+              <button onClick={() => copyCaption(cap, i)}
+                style={{ padding: '6px 14px', background: copied === i ? '#16a34a22' : '#1a1a1a', border: `1px solid ${copied === i ? '#22c55e44' : BORDER}`, borderRadius: 6, color: copied === i ? GREEN : MUTED, cursor: 'pointer', fontSize: 12, flexShrink: 0 }}>
+                {copied === i ? '✓ Copied' : 'Copy'}
+              </button>
+            </div>
+          ))}
+          <button onClick={generate} disabled={generating}
+            style={{ alignSelf: 'flex-start', padding: '8px 16px', background: 'none', border: `1px solid ${BORDER}`, borderRadius: 8, color: MUTED, cursor: 'pointer', fontSize: 13 }}>
+            ↺ Regenerate
+          </button>
+        </div>
+      )}
+
+      {/* Generation history */}
+      {history.length > 0 && (
+        <div>
+          <button onClick={() => setShowHistory(o => !o)}
+            style={{ background: 'none', border: `1px solid ${BORDER}`, borderRadius: 8, padding: '8px 16px', color: MUTED, cursor: 'pointer', fontSize: 13, marginBottom: showHistory ? 12 : 0 }}>
+            {showHistory ? '▲' : '▼'} History (last {history.length})
+          </button>
+          {showHistory && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {history.map(h => (
+                <div key={h.id} style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10, padding: '12px 16px' }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+                    <span style={{ fontSize: 11, background: '#1a1a1a', padding: '2px 8px', borderRadius: 4, color: MUTED }}>{h.intent}</span>
+                    {h.visual_context && <span style={{ fontSize: 11, color: MUTED }}>· {h.visual_context}</span>}
+                    <span style={{ fontSize: 11, color: MUTED, marginLeft: 'auto' }}>{fmtDate(h.created_at)}</span>
                   </div>
-                ))}
-              </div>
-            </Card>
-          </div>
-        )}
-
-        {/* ── Section 7: Caption Rules ── */}
-        {active === 'caption-rules' && (
-          <div>
-            <SectionHeading number="7" title="Caption & Content Rules" color={PURPLE} />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {[
-                { icon: '🔗', rule: 'Never post the OF link directly in a tweet', detail: 'Always route via the bio landing page. Direct links get suppressed by the algorithm and can flag the account.' },
-                { icon: '✍️', rule: 'Captions come first', detail: 'Write the caption, then find the content that pairs with it. Do not grab a good image and slap a generic caption on it.' },
-                { icon: '🎭', rule: 'Match the creator\'s voice on each account', detail: 'Each account has a different personality. Re-read their last 20 posts before writing if unsure of the voice.' },
-                { icon: '⏱️', rule: 'Give enough time to write creative captions', detail: 'This is not a quick task and it is one of the most important parts of the job.' },
-                { icon: '⭐', rule: 'X Premium should be active on all accounts', detail: 'Use it to reply early to viral posts in the niche — Premium boosts reply visibility so more people see the creator\'s account in the thread.' },
-                { icon: '🛡️', rule: 'All content posted must be SFW', detail: 'The conversion comes through the bio link, not the post itself.' },
-              ].map((item, i) => (
-                <Card key={i}>
-                  <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-                    <span style={{ fontSize: 20, flexShrink: 0 }}>{item.icon}</span>
-                    <div>
-                      <div style={{ color: TEXT, fontSize: 13, fontWeight: 600, marginBottom: 4 }}>{item.rule}</div>
-                      <div style={{ color: MUTED, fontSize: 12, lineHeight: 1.5 }}>{item.detail}</div>
-                    </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {(h.generated_captions as string[]).map((cap, i) => (
+                      <div key={i} style={{ fontSize: 12, color: h.selected_caption === cap ? TEXT : MUTED, padding: '6px 10px', background: h.selected_caption === cap ? '#1a1a1a' : 'transparent', borderRadius: 6, whiteSpace: 'pre-wrap' }}>
+                        {h.selected_caption === cap && <span style={{ color: GREEN, marginRight: 6 }}>✓</span>}
+                        {cap}
+                      </div>
+                    ))}
                   </div>
-                </Card>
+                </div>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
 
-        {/* ── Section 8: Weekly Review ── */}
-        {active === 'weekly-review' && (
+// ── Shared style ─────────────────────────────────────────────────────────────
+const inputStyle: React.CSSProperties = {
+  padding: '8px 12px',
+  background: CARD,
+  border: `1px solid ${BORDER}`,
+  borderRadius: 8,
+  color: TEXT,
+  fontSize: 13,
+  outline: 'none',
+  minWidth: 160,
+}
+
+// ── Page ──────────────────────────────────────────────────────────────────────
+export default function XOperationsPage() {
+  return (
+    <div style={{ minHeight: '100vh', background: BG, padding: '24px 24px 60px', fontFamily: 'system-ui, sans-serif' }}>
+      <div style={{ maxWidth: 900, margin: '0 auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 28 }}>
+          <div style={{ width: 36, height: 36, background: '#111', border: `1px solid ${BORDER}`, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>✕</div>
           <div>
-            <SectionHeading number="8" title="Weekly Review" color={GREEN} />
-            <Callout color={GREEN} icon="📊">
-              Every week, before anything else, review what happened last week. The goal is to find what worked, understand why, and double down on it. This is how the accounts compound over time.
-            </Callout>
-
-            <Card style={{ marginBottom: 14 }}>
-              <div style={{ color: GREEN, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 12 }}>Content Review — Every Account</div>
-              <BulletList items={[
-                'Pull the last 7 days of posts for each account and rank them by engagement — impressions, replies, profile visits, follows gained',
-                'Identify the top 2–3 performing posts per account. What format? What caption style? What subject? What time did it go live?',
-                'Identify any posts that completely underperformed relative to the average. What was different about those?',
-                'Look for patterns across accounts — if the same format or caption style is winning on multiple accounts, that is a signal. Prioritise it this week',
-                'Double down on what worked. This week\'s Session 1 content planning should lean heavily into the winning formats from last week',
-              ]} />
-            </Card>
-
-            <Card style={{ marginBottom: 14 }}>
-              <div style={{ color: BLUE, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 12 }}>Trend Monitoring — Niche Awareness</div>
-              <BulletList items={[
-                'Check what is currently gaining traction in the cosplay, anime, and gaming space — new character announcements, game releases, seasonal events, viral moments',
-                'If a trend is building, there is a window of 24–48 hours where posting relevant content can generate outsized reach. After that, the moment passes',
-                'Look at what competitor accounts are posting that is getting traction. Not to copy — to understand what the audience is responding to right now',
-                'Flag to Hamish any trend or moment that could be turned into content across multiple accounts at once',
-              ]} />
-            </Card>
-
-            <Card style={{ marginBottom: 14 }}>
-              <div style={{ color: AMBER, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 12 }}>Account Health & Growth Check</div>
-              <BulletList items={[
-                'Review follower growth rate per account for the past 7 days. Flag any account that is flat or declining to Hamish',
-                'Check all landing pages are working and routing correctly',
-                'Refresh pinned posts on any account where the current pin is over 3 weeks old',
-                'Check all bio links are pointing to the correct landing page',
-              ]} />
-            </Card>
-
-            <Callout color={PURPLE} icon="📝">
-              <strong>Report to Hamish weekly:</strong> Top-performing post per account, follower growth per account, any accounts underperforming or showing health issues, and any trends or opportunities spotted in the niche.
-            </Callout>
+            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: TEXT }}>X Operations</h1>
+            <p style={{ margin: 0, fontSize: 13, color: MUTED }}>Viral radar · Caption generator</p>
           </div>
-        )}
+        </div>
 
-        {/* ── Section 9: Quick Reference ── */}
-        {active === 'quick-ref' && (
-          <div>
-            <SectionHeading number="9" title="Quick Reference" color={MUTED} />
+        <Section title="Viral Radar" icon="📡">
+          <ViralRadar />
+        </Section>
 
-            <div style={{ marginBottom: 24 }}>
-              <div style={{ color: TEXT, fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Ramp-Up Summary by Phase & Session</div>
-              <Table
-                headers={['Phase', 'Type', 'Timeline', 'S1 — Content', 'S2 — Engagement', 'S3 — Engagement', 'Bio Link']}
-                rows={[
-                  [
-                    <span key="p1" style={{ color: BLUE, fontWeight: 600 }}>Phase 1</span>,
-                    'New', 'Days 1–7',
-                    <span key="s1p1" style={{ color: S1 }}>0 posts. Profile setup, 10 min feed scroll</span>,
-                    <span key="s2p1" style={{ color: S2 }}>1–2 comments. No likes</span>,
-                    <span key="s3p1" style={{ color: S3 }}>1 comment. No likes</span>,
-                    <span key="bl1" style={{ color: RED }}>No</span>,
-                  ],
-                  [
-                    <span key="p2" style={{ color: GREEN, fontWeight: 600 }}>Phase 2</span>,
-                    'New', 'Days 8–14',
-                    <span key="s1p2" style={{ color: S1 }}>1 post (hook only)</span>,
-                    <span key="s2p2" style={{ color: S2 }}>2–3 comments. 5 people / 10 likes</span>,
-                    <span key="s3p2" style={{ color: S3 }}>2 comments. No likes</span>,
-                    <span key="bl2" style={{ color: RED }}>No</span>,
-                  ],
-                  [
-                    <span key="p3" style={{ color: AMBER, fontWeight: 600 }}>Phase 3</span>,
-                    'New', 'Days 15–21',
-                    <span key="s1p3" style={{ color: S1 }}>2 posts (hook + text tweet). Add bio link</span>,
-                    <span key="s2p3" style={{ color: S2 }}>3–4 comments. 7–8 people / 14–16 likes</span>,
-                    <span key="s3p3" style={{ color: S3 }}>3–4 comments. 3 people / 6 likes</span>,
-                    <span key="bl3" style={{ color: GREEN }}>Yes</span>,
-                  ],
-                  [
-                    <span key="p4" style={{ color: ORANGE, fontWeight: 600 }}>Phase 4</span>,
-                    'New', 'Day 22+',
-                    <span key="s1p4" style={{ color: S1 }}>3 posts</span>,
-                    <span key="s2p4" style={{ color: S2 }}>5 comments. 10 people / 20 likes</span>,
-                    <span key="s3p4" style={{ color: S3 }}>5 comments. 10 people / 20 likes</span>,
-                    <span key="bl4" style={{ color: GREEN }}>Yes</span>,
-                  ],
-                  [
-                    <span key="r12" style={{ color: BLUE, fontWeight: 600 }}>Reactivation</span>,
-                    'Established', 'Days 1–2',
-                    <span key="s1r1" style={{ color: S1 }}>1 post. Day 1: audit + clean account</span>,
-                    <span key="s2r1" style={{ color: S2 }}>2–3 comments. 5 people / 10 likes</span>,
-                    <span key="s3r1" style={{ color: S3 }}>2 comments. No likes</span>,
-                    <span key="blr1" style={{ color: GREEN }}>Yes</span>,
-                  ],
-                  [
-                    <span key="r34" style={{ color: AMBER, fontWeight: 600 }}>Reactivation</span>,
-                    'Established', 'Days 3–4',
-                    <span key="s1r2" style={{ color: S1 }}>2 posts</span>,
-                    <span key="s2r2" style={{ color: S2 }}>4–5 comments. 8 people / 16 likes</span>,
-                    <span key="s3r2" style={{ color: S3 }}>3–4 comments. 4 people / 8 likes</span>,
-                    <span key="blr2" style={{ color: GREEN }}>Yes</span>,
-                  ],
-                  [
-                    <span key="full" style={{ color: GREEN, fontWeight: 600 }}>Full Schedule</span>,
-                    'Any', 'Day 7+ / Phase 4',
-                    <span key="s1f" style={{ color: S1 }}>3 posts</span>,
-                    <span key="s2f" style={{ color: S2 }}>5 comments. 10 people / 20 likes</span>,
-                    <span key="s3f" style={{ color: S3 }}>5 comments. 10 people / 20 likes</span>,
-                    <span key="blf" style={{ color: GREEN }}>Yes</span>,
-                  ],
-                ]}
-              />
-            </div>
-
-            <div>
-              <div style={{ color: TEXT, fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Daily Task Count at Full Schedule — All 5 Accounts</div>
-              <Table
-                headers={['Task', 'Session', 'Per Account', 'Total (5 Accounts)']}
-                rows={[
-                  ['Posts scheduled', <span key="s1a" style={{ color: S1, fontWeight: 600 }}>S1</span>, '3', '15'],
-                  ['Comments (first block)', <span key="s2a" style={{ color: S2, fontWeight: 600 }}>S2</span>, '5', '25'],
-                  ['Like strategy — people (first block)', <span key="s2b" style={{ color: S2, fontWeight: 600 }}>S2</span>, '10', '50'],
-                  ['Likes placed (first block)', <span key="s2c" style={{ color: S2, fontWeight: 600 }}>S2</span>, '20', '100'],
-                  ['Comments (second block)', <span key="s3a" style={{ color: S3, fontWeight: 600 }}>S3</span>, '5', '25'],
-                  ['Like strategy — people (second block)', <span key="s3b" style={{ color: S3, fontWeight: 600 }}>S3</span>, '10', '50'],
-                  ['Likes placed (second block)', <span key="s3c" style={{ color: S3, fontWeight: 600 }}>S3</span>, '20', '100'],
-                  ['Comments total', '—', '10', '50'],
-                  ['People liked total', '—', '20', '100'],
-                  ['Likes placed total', '—', '40', '200'],
-                ]}
-              />
-            </div>
-          </div>
-        )}
-
+        <Section title="Caption Generator" icon="✍️" defaultOpen={false}>
+          <CaptionGenerator />
+        </Section>
       </div>
     </div>
   )
