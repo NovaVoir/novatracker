@@ -768,6 +768,21 @@ export default function InternalPromotions() {
                           </button>
                         </>
                       )}
+                      {/* Send to / Exclude lists */}
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+                        <div style={{ background: '#16a34a0d', border: '1px solid #16a34a22', borderRadius: 6, padding: '7px 10px' }}>
+                          <div style={{ fontSize: 9, fontWeight: 800, color: '#4ade80', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 5 }}>✓ Include</div>
+                          {['Following', 'Low spenders', 'Medium spenders'].map(l => (
+                            <div key={l} style={{ fontSize: 11, color: '#86efac', marginBottom: 2 }}>· {l}</div>
+                          ))}
+                        </div>
+                        <div style={{ background: '#dc26260d', border: '1px solid #dc262622', borderRadius: 6, padding: '7px 10px' }}>
+                          <div style={{ fontSize: 9, fontWeight: 800, color: '#f87171', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 5 }}>✕ Exclude</div>
+                          {['High spenders', 'Whales', 'Active chats'].map(l => (
+                            <div key={l} style={{ fontSize: 11, color: '#fca5a5', marginBottom: 2 }}>· {l}</div>
+                          ))}
+                        </div>
+                      </div>
                       <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
                         <input type="checkbox" checked={row.mmDone} onChange={() => toggleTask(row.promoter, 'mass_message_done')}
                           style={{ width: 15, height: 15, accentColor: '#f59e0b', cursor: 'pointer' }} />
