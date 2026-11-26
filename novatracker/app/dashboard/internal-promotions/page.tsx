@@ -234,13 +234,14 @@ export default function InternalPromotions() {
     } catch { /* ignore */ }
   }, [addOpen, addName, addTone, addStage, addOutbound, addInbound, addImages])
 
-  const today = todayStr()
+  const today     = todayStr()
+  const schedDate = addDays(today, 1)   // board always works 1 day ahead
 
   const load = useCallback(async () => {
     setLoading(true)
     const [rotaRes, tasksRes, captionsRes] = await Promise.all([
       fetch('/api/promotions/rota').then(r => r.json()),
-      fetch(`/api/promotions/tasks?date=${today}`).then(r => r.json()),
+      fetch(`/api/promotions/tasks?date=${schedDate}`).then(r => r.json()),
       fetch('/api/promotions/captions').then(r => r.json()),
     ])
     setCreators(rotaRes.creators ?? [])
@@ -252,13 +253,13 @@ export default function InternalPromotions() {
     setLoading(false)
     // Seed captions DB if empty (fire-and-forget)
     fetch('/api/promotions/captions', { method: 'POST' }).catch(() => {/* ignore */})
-  }, [today])
+  }, [schedDate])
 
   useEffect(() => { load() }, [load])
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
 
-  function getTask(promoter: string, date = today): Task {
+  function getTask(promoter: string, date = schedDate): Task {
     return tasks.find(t => t.promoter === promoter && t.date === date) ?? { date, promoter, feed_post_done: false, mass_message_done: false }
   }
 
@@ -274,7 +275,7 @@ export default function InternalPromotions() {
     const task = getTask(promoter)
     const updated = { ...task, [field]: !task[field] }
     setTasks(prev => {
-      const without = prev.filter(t => !(t.promoter === promoter && t.date === today))
+      const without = prev.filter(t => !(t.promoter === promoter && t.date === schedDate))
       return [...without, updated]
     })
     await fetch('/api/promotions/tasks', {
@@ -614,7 +615,7 @@ export default function InternalPromotions() {
   // Render
   // ─────────────────────────────────────────────────────────────────────────────
 
-  const d = dayOffset(today)
+  const d = dayOffset(schedDate)
   const N = creators.length
 
   // Task board rows
@@ -624,7 +625,7 @@ export default function InternalPromotions() {
     const image         = getImage(promoted, imgIdx)
     const pairing       = getPairing(cr.creator_name, promoted)
     const task          = getTask(cr.creator_name)
-    const mmToday       = isMmDay(cr.mm_schedule, today)
+    const mmToday       = isMmDay(cr.mm_schedule, schedDate)
     const feedDone      = task.feed_post_done
     const mmDone        = task.mass_message_done
     const complete      = feedDone && (!mmToday || mmDone)
@@ -642,7 +643,7 @@ export default function InternalPromotions() {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 28 }}>
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 700, color: '#fff', margin: 0 }}>Internal Promotions</h1>
-          <p style={{ fontSize: 13, color: '#555', margin: '4px 0 0' }}>{fmtDate(today)} · {N} creators in rota</p>
+          <p style={{ fontSize: 13, color: '#555', margin: '4px 0 0' }}>Scheduling for {fmtDate(schedDate)} · 1:00 AM UK / 9:00 AM PH · {N} creators in rota</p>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           {(['board', 'calendar', 'pairings', 'models'] as const).map(v => (
@@ -691,7 +692,7 @@ export default function InternalPromotions() {
               borderRadius: 10, padding: '18px 20px',
             }}>
               {/* Header */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
                 <div style={{ fontSize: 15, fontWeight: 700, color: creatorColour(row.promoter) }}>{row.promoter}</div>
                 <div style={{ fontSize: 13, color: '#555' }}>→ promoting</div>
                 <div style={{ fontSize: 15, fontWeight: 700, color: creatorColour(row.promoted) }}>{row.promoted}</div>
@@ -700,6 +701,10 @@ export default function InternalPromotions() {
                     <span style={{ fontSize: 11, fontWeight: 700, background: '#f59e0b18', color: '#f59e0b', border: '1px solid #f59e0b44', borderRadius: 20, padding: '3px 10px' }}>MM Day</span>
                   )}
                 </div>
+              </div>
+              {/* Schedule label */}
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#6366f1', background: '#6366f10d', border: '1px solid #6366f122', borderRadius: 5, padding: '4px 10px', display: 'inline-block', marginBottom: 14, letterSpacing: '0.03em' }}>
+                📅 Schedule for {fmtDate(schedDate)} · 1:00 AM UK / 9:00 AM PH
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 20, alignItems: 'start' }}>
