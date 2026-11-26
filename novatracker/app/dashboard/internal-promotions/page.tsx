@@ -13,6 +13,7 @@ interface RotaCreator {
   sort_order: number
   tone?: string
   concept_offset?: number
+  leave_date?: string | null
 }
 
 interface Pairing {
@@ -140,7 +141,11 @@ function ProgressRing({ completed, total }: { completed: number; total: number }
 void MODEL_COLORS
 
 export default function InternalPromotions() {
-  const [view, setView]           = useState<'board' | 'calendar' | 'pairings' | 'models'>('board')
+  const [view, setView]           = useState<'board' | 'calendar' | 'pairings' | 'models' | 'tracker'>('board')
+  const [boardOffset, setBoardOffset] = useState(1)
+  const [trackerMonth, setTrackerMonth] = useState(() => new Date().toISOString().slice(0, 7))
+  const [monthTasks, setMonthTasks]   = useState<Task[]>([])
+  const [trackerDay, setTrackerDay]   = useState<string | null>(null)
   const [creators, setCreators]           = useState<RotaCreator[]>([])
   const [pairings, setPairings]           = useState<Pairing[]>([])
   const [images, setImages]               = useState<PromoImage[]>([])
@@ -235,13 +240,18 @@ export default function InternalPromotions() {
   }, [addOpen, addName, addTone, addStage, addOutbound, addInbound, addImages])
 
   const today     = todayStr()
-  const schedDate = addDays(today, 1)   // board always works 1 day ahead
+  const schedDate = addDays(today, boardOffset)
+
+  const loadTasks = useCallback(async (date: string) => {
+    const tasksRes = await fetch(`/api/promotions/tasks?date=${date}`).then(r => r.json())
+    setTasks(Array.isArray(tasksRes) ? tasksRes : [])
+  }, [])
 
   const load = useCallback(async () => {
     setLoading(true)
     const [rotaRes, tasksRes, captionsRes] = await Promise.all([
       fetch('/api/promotions/rota').then(r => r.json()),
-      fetch(`/api/promotions/tasks?date=${schedDate}`).then(r => r.json()),
+      fetch(`/api/promotions/tasks?date=${addDays(today, boardOffset)}`).then(r => r.json()),
       fetch('/api/promotions/captions').then(r => r.json()),
     ])
     setCreators(rotaRes.creators ?? [])
@@ -253,9 +263,22 @@ export default function InternalPromotions() {
     setLoading(false)
     // Seed captions DB if empty (fire-and-forget)
     fetch('/api/promotions/captions', { method: 'POST' }).catch(() => {/* ignore */})
-  }, [schedDate])
+  }, [today, boardOffset])
 
   useEffect(() => { load() }, [load])
+
+  // Reload tasks when board date changes without full reload
+  useEffect(() => {
+    loadTasks(addDays(today, boardOffset))
+  }, [boardOffset, today, loadTasks])
+
+  // Load month tasks when tracker is open or month changes
+  useEffect(() => {
+    if (view !== 'tracker') return
+    fetch(`/api/promotions/tasks?month=${trackerMonth}`)
+      .then(r => r.json())
+      .then(d => setMonthTasks(Array.isArray(d) ? d : []))
+  }, [view, trackerMonth])
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -314,6 +337,32 @@ export default function InternalPromotions() {
     return cap.template_text
       .replace(/\[NAME\]/g, promoted)
       .replace(/\[LINK\]/g, link ?? '[tracking link]')
+  }
+
+  // Monthly tracker helpers
+  function creatorsActiveOn(dateStr: string): RotaCreator[] {
+    return creators.filter(cr => {
+      if (cr.join_date && dateStr < cr.join_date) return false
+      if (cr.leave_date && dateStr > cr.leave_date) return false
+      return true
+    })
+  }
+
+  function dayCompletion(dateStr: string): { pct: number; done: number; total: number } {
+    const active = creatorsActiveOn(dateStr)
+    if (active.length === 0) return { pct: 0, done: 0, total: 0 }
+    let total = 0, done = 0
+    for (const cr of active) {
+      total++ // feed post
+      const task = monthTasks.find(t => t.promoter === cr.creator_name && t.date === dateStr)
+      if (task?.feed_post_done) done++
+      if (isMmDay(cr.mm_schedule, dateStr)) {
+        total++
+        if (task?.mass_message_done) done++
+      }
+    }
+    const pct = total === 0 ? 0 : Math.round((done / total) * 100)
+    return { pct, done, total }
   }
 
   async function downloadImg(url: string) {
@@ -645,16 +694,23 @@ export default function InternalPromotions() {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 28 }}>
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 700, color: '#fff', margin: 0 }}>Internal Promotions</h1>
-          <p style={{ fontSize: 13, color: '#555', margin: '4px 0 0' }}>Scheduling for {fmtDate(schedDate)} · 1:00 AM UK / 9:00 AM PH · {N} creators in rota</p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4 }}>
+            <button onClick={() => setBoardOffset(o => o - 1)} style={{ padding: '3px 10px', background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 5, color: '#888', cursor: 'pointer', fontSize: 14, lineHeight: 1 }}>‹</button>
+            <span style={{ fontSize: 13, color: '#555' }}>{fmtDate(schedDate)} · 1:00 AM UK / 9:00 AM PH · {N} creators</span>
+            <button onClick={() => setBoardOffset(o => o + 1)} style={{ padding: '3px 10px', background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 5, color: '#888', cursor: 'pointer', fontSize: 14, lineHeight: 1 }}>›</button>
+            {boardOffset !== 1 && (
+              <button onClick={() => setBoardOffset(1)} style={{ padding: '3px 8px', background: '#6366f118', border: '1px solid #6366f133', borderRadius: 5, color: '#a5b4fc', cursor: 'pointer', fontSize: 11, fontWeight: 600 }}>Today +1</button>
+            )}
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
-          {(['board', 'calendar', 'pairings', 'models'] as const).map(v => (
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {(['board', 'calendar', 'pairings', 'models', 'tracker'] as const).map(v => (
             <button key={v} onClick={() => setView(v)} style={{
               padding: '7px 16px', borderRadius: 6, fontSize: 13, fontWeight: 500, cursor: 'pointer', border: 'none',
               background: view === v ? '#6366f1' : '#1a1a1a',
               color: view === v ? '#fff' : '#888',
             }}>
-              {v === 'board' ? 'Task Board' : v === 'calendar' ? '7-Day Calendar' : v === 'pairings' ? 'Pairings' : 'Models'}
+              {v === 'board' ? 'Task Board' : v === 'calendar' ? '7-Day Calendar' : v === 'pairings' ? 'Pairings' : v === 'models' ? 'Models' : 'Monthly Tracker'}
             </button>
           ))}
           {hasDraft && (
@@ -961,6 +1017,149 @@ export default function InternalPromotions() {
           })}
         </div>
       )}
+
+      {/* ── Monthly Tracker ─────────────────────────────────────────────────── */}
+      {!loading && view === 'tracker' && (() => {
+        const [year, month] = trackerMonth.split('-').map(Number)
+        const firstDay = new Date(Date.UTC(year, month - 1, 1))
+        const lastDay  = new Date(Date.UTC(year, month, 0))
+        const daysInMonth = lastDay.getUTCDate()
+        // ISO week: Mon=1 … Sun=7; getUTCDay() returns Sun=0
+        const startDow = (firstDay.getUTCDay() + 6) % 7 // Mon-based: 0=Mon, 6=Sun
+
+        const prevMonth = () => {
+          const d = new Date(Date.UTC(year, month - 2, 1))
+          setTrackerMonth(d.toISOString().slice(0, 7))
+          setTrackerDay(null)
+        }
+        const nextMonth = () => {
+          const d = new Date(Date.UTC(year, month, 1))
+          setTrackerMonth(d.toISOString().slice(0, 7))
+          setTrackerDay(null)
+        }
+        const monthLabel = firstDay.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
+
+        const cells: (string | null)[] = Array(startDow).fill(null)
+        for (let d = 1; d <= daysInMonth; d++) {
+          cells.push(`${trackerMonth}-${String(d).padStart(2, '0')}`)
+        }
+        while (cells.length % 7 !== 0) cells.push(null)
+
+        return (
+          <div>
+            {/* Month nav */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 20 }}>
+              <button onClick={prevMonth} style={{ padding: '6px 14px', background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 6, color: '#888', cursor: 'pointer', fontSize: 15 }}>‹</button>
+              <span style={{ fontSize: 17, fontWeight: 700, color: '#fff', flex: 1, textAlign: 'center' }}>{monthLabel}</span>
+              <button onClick={nextMonth} style={{ padding: '6px 14px', background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 6, color: '#888', cursor: 'pointer', fontSize: 15 }}>›</button>
+            </div>
+
+            {/* Day-of-week headers */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4, marginBottom: 4 }}>
+              {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d => (
+                <div key={d} style={{ textAlign: 'center', fontSize: 11, fontWeight: 700, color: '#444', padding: '4px 0', textTransform: 'uppercase', letterSpacing: '0.07em' }}>{d}</div>
+              ))}
+            </div>
+
+            {/* Calendar grid */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}>
+              {cells.map((dateStr, ci) => {
+                if (!dateStr) return <div key={ci} />
+                const { pct, total } = dayCompletion(dateStr)
+                const isToday = dateStr === today
+                const isSelected = dateStr === trackerDay
+                const isFuture = dateStr > today
+                const dayNum = parseInt(dateStr.split('-')[2])
+                const bgColor = isFuture ? 'transparent'
+                  : total === 0 ? '#0d0d0d'
+                  : pct === 100 ? '#16a34a18'
+                  : pct >= 50   ? '#f59e0b18'
+                  : '#ef444418'
+                const borderColor = isSelected ? '#6366f1'
+                  : isToday ? '#6366f155'
+                  : isFuture ? '#1a1a1a'
+                  : total === 0 ? '#1e1e1e'
+                  : pct === 100 ? '#16a34a44'
+                  : pct >= 50   ? '#f59e0b44'
+                  : '#ef444444'
+                const pctColor = isFuture ? '#333'
+                  : total === 0 ? '#444'
+                  : pct === 100 ? '#4ade80'
+                  : pct >= 50   ? '#fbbf24'
+                  : '#f87171'
+                return (
+                  <div key={dateStr} onClick={() => !isFuture && setTrackerDay(isSelected ? null : dateStr)}
+                    style={{ background: bgColor, border: `1px solid ${borderColor}`, borderRadius: 8, padding: '8px 6px', textAlign: 'center', cursor: isFuture ? 'default' : 'pointer', minHeight: 60, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: isToday ? '#a5b4fc' : '#ccc' }}>{dayNum}</div>
+                    {!isFuture && total > 0 && (
+                      <div style={{ fontSize: 12, fontWeight: 800, color: pctColor }}>{pct}%</div>
+                    )}
+                    {!isFuture && total === 0 && (
+                      <div style={{ fontSize: 10, color: '#333' }}>—</div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+
+            {/* Legend */}
+            <div style={{ display: 'flex', gap: 16, marginTop: 16, flexWrap: 'wrap' }}>
+              {[
+                { color: '#4ade80', border: '#16a34a44', label: '100% complete' },
+                { color: '#fbbf24', border: '#f59e0b44', label: '50–99%' },
+                { color: '#f87171', border: '#ef444444', label: '1–49%' },
+                { color: '#444',    border: '#1e1e1e',   label: 'No data' },
+              ].map(l => (
+                <div key={l.label} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ width: 12, height: 12, borderRadius: 3, background: l.color + '22', border: `1px solid ${l.border}` }} />
+                  <span style={{ fontSize: 11, color: '#555' }}>{l.label}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* Day detail panel */}
+            {trackerDay && (() => {
+              const active = creatorsActiveOn(trackerDay)
+              const dOff   = dayOffset(trackerDay)
+              return (
+                <div style={{ marginTop: 20, background: '#0d0d0d', border: '1px solid #2a2a2a', borderRadius: 10, padding: '18px 20px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', marginBottom: 16 }}>
+                    <span style={{ fontSize: 15, fontWeight: 700, color: '#fff', flex: 1 }}>{fmtDate(trackerDay)}</span>
+                    <button onClick={() => setTrackerDay(null)} style={{ background: 'none', border: 'none', color: '#555', fontSize: 18, cursor: 'pointer' }}>✕</button>
+                  </div>
+                  {active.length === 0 && <div style={{ color: '#444', fontSize: 13 }}>No creators active on this date.</div>}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {active.map((cr, i) => {
+                      const task     = monthTasks.find(t => t.promoter === cr.creator_name && t.date === trackerDay)
+                      const mmDay    = isMmDay(cr.mm_schedule, trackerDay)
+                      const promoted = getPromotion(active, i, dOff)
+                      const feedDone = task?.feed_post_done ?? false
+                      const mmDone   = task?.mass_message_done ?? false
+                      return (
+                        <div key={cr.creator_name} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', background: '#111', border: '1px solid #1e1e1e', borderRadius: 8 }}>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: creatorColour(cr.creator_name), flex: 1, minWidth: 80 }}>{cr.creator_name}</div>
+                          <div style={{ fontSize: 12, color: '#555', flex: 2 }}>
+                            <span style={{ color: feedDone ? '#4ade80' : '#555' }}>{feedDone ? '✓' : '✗'}</span>
+                            <span style={{ marginLeft: 4, color: '#555' }}>Feed</span>
+                            {promoted && <span style={{ color: '#444', marginLeft: 4 }}>→ <span style={{ color: creatorColour(promoted) }}>{promoted}</span></span>}
+                          </div>
+                          {mmDay && (
+                            <div style={{ fontSize: 12 }}>
+                              <span style={{ color: mmDone ? '#fbbf24' : '#555' }}>{mmDone ? '✓' : '✗'}</span>
+                              <span style={{ color: '#555', marginLeft: 4 }}>MM</span>
+                            </div>
+                          )}
+                          {!mmDay && <div style={{ fontSize: 11, color: '#2a2a2a' }}>No MM</div>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })()}
+          </div>
+        )
+      })()}
 
       {/* ── Lightbox ────────────────────────────────────────────────────────── */}
       {lightbox && <Lightbox url={lightbox} onClose={() => setLightbox(null)} />}
