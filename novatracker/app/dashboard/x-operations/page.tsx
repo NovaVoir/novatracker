@@ -118,6 +118,7 @@ function ViralRadar() {
   const [loading, setLoading]       = useState(false)
   const [scraping, setScraping]     = useState(false)
   const [scrapeMsg, setScrapeMsg]   = useState('')
+  const [scrapeErrors, setScrapeErrors] = useState<string[]>([])
   const [expanded, setExpanded]     = useState<string | null>(null)
   const [showWatchlist, setShowWatchlist] = useState(false)
   const [addForm, setAddForm]       = useState({ username: '', display_name: '', category: CATEGORIES[0] })
@@ -146,8 +147,10 @@ function ViralRadar() {
     setScraping(false)
     if (d.error) {
       setScrapeMsg(`Error: ${d.error}`)
+      setScrapeErrors([])
     } else {
       setScrapeMsg(`Scraped ${d.scraped} account(s)${d.errors?.length ? ` · ${d.errors.length} failed` : ''}`)
+      setScrapeErrors(d.errors ?? [])
       loadTweets(period)
       loadAccounts()
     }
@@ -208,7 +211,13 @@ function ViralRadar() {
           </button>
         </div>
       </div>
-      {scrapeMsg && <div style={{ marginBottom: 12, fontSize: 13, color: scrapeMsg.startsWith('Error') ? RED : GREEN }}>{scrapeMsg}</div>}
+      {scrapeMsg && <div style={{ marginBottom: 4, fontSize: 13, color: scrapeMsg.startsWith('Error') ? RED : GREEN }}>{scrapeMsg}</div>}
+      {scrapeErrors.length > 0 && (
+        <div style={{ marginBottom: 12, fontSize: 11, color: '#555', display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {scrapeErrors.slice(0, 3).map((e, i) => <div key={i}>{e}</div>)}
+          {scrapeErrors.length > 3 && <div>…and {scrapeErrors.length - 3} more</div>}
+        </div>
+      )}
 
       {/* Top 10 digest */}
       {loading ? (
