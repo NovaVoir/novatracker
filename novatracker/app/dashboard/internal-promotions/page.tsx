@@ -273,11 +273,19 @@ export default function InternalPromotions() {
   }, [boardOffset, today, loadTasks])
 
   // Load month tasks when tracker is open or month changes
+  // We fetch the current month AND the next month's first day, because tasks are
+  // stored 1 day ahead (work done on day 31 is saved under day 1 of next month)
   useEffect(() => {
     if (view !== 'tracker') return
-    fetch(`/api/promotions/tasks?month=${trackerMonth}`)
-      .then(r => r.json())
-      .then(d => setMonthTasks(Array.isArray(d) ? d : []))
+    const [y, m] = trackerMonth.split('-').map(Number)
+    const nextMonth = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
+    Promise.all([
+      fetch(`/api/promotions/tasks?month=${trackerMonth}`).then(r => r.json()),
+      fetch(`/api/promotions/tasks?month=${nextMonth}`).then(r => r.json()),
+    ]).then(([cur, nxt]) => {
+      const combined = [...(Array.isArray(cur) ? cur : []), ...(Array.isArray(nxt) ? nxt : [])]
+      setMonthTasks(combined)
+    })
   }, [view, trackerMonth])
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -351,12 +359,15 @@ export default function InternalPromotions() {
   function dayCompletion(dateStr: string): { pct: number; done: number; total: number } {
     const active = creatorsActiveOn(dateStr)
     if (active.length === 0) return { pct: 0, done: 0, total: 0 }
+    // Tasks are saved under schedDate (1 day ahead), so the work done on dateStr
+    // is stored under dateStr+1
+    const taskDate = addDays(dateStr, 1)
     let total = 0, done = 0
     for (const cr of active) {
       total++ // feed post
-      const task = monthTasks.find(t => t.promoter === cr.creator_name && t.date === dateStr)
+      const task = monthTasks.find(t => t.promoter === cr.creator_name && t.date === taskDate)
       if (task?.feed_post_done) done++
-      if (isMmDay(cr.mm_schedule, dateStr)) {
+      if (isMmDay(cr.mm_schedule, taskDate)) {
         total++
         if (task?.mass_message_done) done++
       }
@@ -1130,8 +1141,9 @@ export default function InternalPromotions() {
                   {active.length === 0 && <div style={{ color: '#444', fontSize: 13 }}>No creators active on this date.</div>}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {active.map((cr, i) => {
-                      const task     = monthTasks.find(t => t.promoter === cr.creator_name && t.date === trackerDay)
-                      const mmDay    = isMmDay(cr.mm_schedule, trackerDay)
+                      const taskLookupDate = addDays(trackerDay, 1)
+                      const task     = monthTasks.find(t => t.promoter === cr.creator_name && t.date === taskLookupDate)
+                      const mmDay    = isMmDay(cr.mm_schedule, taskLookupDate)
                       const promoted = getPromotion(active, i, dOff)
                       const feedDone = task?.feed_post_done ?? false
                       const mmDone   = task?.mass_message_done ?? false
