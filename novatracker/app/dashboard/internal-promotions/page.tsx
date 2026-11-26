@@ -140,12 +140,12 @@ function ProgressRing({ completed, total }: { completed: number; total: number }
 void MODEL_COLORS
 
 export default function InternalPromotions() {
-  const [view, setView]           = useState<'board' | 'calendar' | 'pairings'>('board')
+  const [view, setView]           = useState<'board' | 'calendar' | 'pairings' | 'models'>('board')
   const [creators, setCreators]           = useState<RotaCreator[]>([])
   const [pairings, setPairings]           = useState<Pairing[]>([])
   const [images, setImages]               = useState<PromoImage[]>([])
   const [tasks, setTasks]                 = useState<Task[]>([])
-  const [activeCreators, setActiveCreators] = useState<Array<{ name: string; color: string }>>([])
+  const [activeCreators, setActiveCreators] = useState<Array<{ name: string; color: string; photo_url: string | null }>>([])
   const [captions, setCaptions]           = useState<Caption[]>([])
   const [loading, setLoading]     = useState(true)
 
@@ -645,13 +645,13 @@ export default function InternalPromotions() {
           <p style={{ fontSize: 13, color: '#555', margin: '4px 0 0' }}>{fmtDate(today)} · {N} creators in rota</p>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
-          {(['board', 'calendar', 'pairings'] as const).map(v => (
+          {(['board', 'calendar', 'pairings', 'models'] as const).map(v => (
             <button key={v} onClick={() => setView(v)} style={{
               padding: '7px 16px', borderRadius: 6, fontSize: 13, fontWeight: 500, cursor: 'pointer', border: 'none',
               background: view === v ? '#6366f1' : '#1a1a1a',
               color: view === v ? '#fff' : '#888',
             }}>
-              {v === 'board' ? 'Task Board' : v === 'calendar' ? '7-Day Calendar' : 'Pairings'}
+              {v === 'board' ? 'Task Board' : v === 'calendar' ? '7-Day Calendar' : v === 'pairings' ? 'Pairings' : 'Models'}
             </button>
           ))}
           {hasDraft && (
@@ -699,10 +699,6 @@ export default function InternalPromotions() {
                   {row.mmToday && (
                     <span style={{ fontSize: 11, fontWeight: 700, background: '#f59e0b18', color: '#f59e0b', border: '1px solid #f59e0b44', borderRadius: 20, padding: '3px 10px' }}>MM Day</span>
                   )}
-                  <button onClick={() => openEdit(creators.find(c => c.creator_name === row.promoter)!)}
-                    style={{ fontSize: 11, padding: '3px 10px', background: '#1a1a1a', border: '1px solid #333', borderRadius: 4, color: '#888', cursor: 'pointer' }}>
-                    Edit
-                  </button>
                 </div>
               </div>
 
@@ -903,6 +899,44 @@ export default function InternalPromotions() {
             )
           })}
           {pairings.length === 0 && <div style={{ color: '#444', fontSize: 13 }}>No pairings yet. Add at least 2 creators to generate pairings.</div>}
+        </div>
+      )}
+
+      {/* ── Models ──────────────────────────────────────────────────────────── */}
+      {!loading && view === 'models' && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 16 }}>
+          {creators.length === 0 && <div style={{ color: '#444', fontSize: 13 }}>No creators in the rota yet.</div>}
+          {creators.map(cr => {
+            const ac = activeCreators.find(a => a.name === cr.creator_name)
+            const photoUrl = ac?.photo_url ?? null
+            const colour = creatorColour(cr.creator_name)
+            const toneLabels: Record<string, string> = { A: 'Soft', B: 'Bubbly', C: 'Playful', D: 'Sweet', E: 'Cool' }
+            const tone = cr.tone ?? 'A'
+            return (
+              <div key={cr.creator_name} style={{ background: '#111', border: '1px solid #1e1e1e', borderRadius: 12, overflow: 'hidden' }}>
+                <div style={{ width: '100%', aspectRatio: '1', background: '#1a1a1a' }}>
+                  {photoUrl ? (
+                    <img src={photoUrl} alt={cr.creator_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 48, fontWeight: 800, color: colour, opacity: 0.3 }}>
+                      {cr.creator_name.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                </div>
+                <div style={{ padding: '14px 14px 16px' }}>
+                  <div style={{ fontSize: 15, fontWeight: 800, color: colour, marginBottom: 8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cr.creator_name}</div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+                    <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 20, background: '#6366f118', border: '1px solid #6366f133', color: '#a5b4fc' }}>{toneLabels[tone] ?? tone}</span>
+                    <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 20, background: '#f59e0b18', border: '1px solid #f59e0b33', color: '#fbbf24' }}>{cr.mm_schedule}</span>
+                  </div>
+                  <button onClick={() => openEdit(cr)}
+                    style={{ width: '100%', padding: '8px 0', background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 7, color: '#888', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>
+                    Edit
+                  </button>
+                </div>
+              </div>
+            )
+          })}
         </div>
       )}
 

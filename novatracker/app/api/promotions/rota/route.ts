@@ -7,13 +7,13 @@ export async function GET() {
     sb.from('promotions_rota').select('*').eq('active', true).order('sort_order'),
     sb.from('promotions_pairings').select('*'),
     sb.from('promotions_images').select('*').order('image_index'),
-    sb.from('creators').select('name, status, color').neq('status', 'archived').order('name'),
+    sb.from('creators').select('name, status, color, photo_url').neq('status', 'archived').order('name'),
   ])
   return Response.json({
     creators:       rotaRes.data ?? [],
     pairings:       pairingsRes.data ?? [],
     images:         imagesRes.data ?? [],
-    activeCreators: (creatorsRes.data ?? []).map((c: { name: string; status: string; color: string }) => ({ name: c.name, color: c.color })),
+    activeCreators: (creatorsRes.data ?? []).map((c: { name: string; status: string; color: string; photo_url: string | null }) => ({ name: c.name, color: c.color, photo_url: c.photo_url ?? null })),
     error:          rotaRes.error?.message ?? pairingsRes.error?.message ?? imagesRes.error?.message ?? null,
   })
 }
