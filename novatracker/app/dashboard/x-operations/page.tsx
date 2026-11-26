@@ -301,7 +301,7 @@ function ResearchSheet() {
       <div style={{ background: BG, padding: 24 }}>
         {/* Entry form */}
         <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10, padding: 20, marginBottom: 28 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: MUTED, marginBottom: 16, textTransform: 'uppercase', letterSpacing: '0.07em', fontSize: 11 }}>Log new entry</div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: MUTED, marginBottom: 16, textTransform: 'uppercase', letterSpacing: '0.07em' }}>Log new entry</div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14, marginBottom: 14 }}>
             <Field>
