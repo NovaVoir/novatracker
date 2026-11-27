@@ -426,7 +426,7 @@ function ResearchSheet() {
                         </div>
                       )}
                       <button onClick={() => deleteEntry(entry.id)}
-                        style={{ background: 'none', border: 'none', color: '#333', cursor: 'pointer', fontSize: 12 }}>
+                        style={{ background: 'none', border: `1px solid ${RED}40`, borderRadius: 6, color: RED, cursor: 'pointer', fontSize: 12, padding: '5px 12px' }}>
                         Delete entry
                       </button>
                     </div>
