@@ -441,6 +441,162 @@ function ResearchSheet() {
   )
 }
 
+const ACCOUNT_COLORS: Record<string, string> = {
+  '@sophieraiin':   '#ec4899',
+  '@pinkchyu':      '#f43f5e',
+  '@SKYWAlFU':      '#8b5cf6',
+  '@aishahsofey':   '#3b82f6',
+  '@daphwaifu':     '#06b6d4',
+  '@BellaRamaTV':   '#22c55e',
+  '@akariphobiaa':  '#f59e0b',
+  '@PiperRockelle': '#f97316',
+  '@juliafilippo_': '#ef4444',
+  '@cherrycrushTV': '#a855f7',
+  '@swfx_waifu':    '#14b8a6',
+}
+
+function accountColor(account: string) {
+  return ACCOUNT_COLORS[account] ?? MUTED
+}
+
+// ── Viral Database ────────────────────────────────────────────────────────────
+function ViralDatabase() {
+  const [entries, setEntries] = useState<ResearchEntry[]>([])
+  const [filterAccount, setFilterAccount] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    fetch('/api/x-ops/research')
+      .then(r => r.json())
+      .then(d => { setEntries(Array.isArray(d) ? d : []); setLoading(false) })
+  }, [])
+
+  const accounts = [...new Set(entries.map(e => e.account))].sort()
+  const filtered = filterAccount ? entries.filter(e => e.account === filterAccount) : entries
+
+  function fmtDate(iso: string) {
+    return new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  }
+
+  if (loading) {
+    return <div style={{ textAlign: 'center', padding: '60px 20px', color: MUTED, fontSize: 14 }}>Loading…</div>
+  }
+
+  if (entries.length === 0) {
+    return (
+      <div style={{ textAlign: 'center', padding: '60px 20px', border: `1px dashed ${BORDER}`, borderRadius: 12, color: MUTED, fontSize: 14 }}>
+        No entries yet. Log tweets in the Research tab first.
+      </div>
+    )
+  }
+
+  return (
+    <div>
+      {/* Account filter pills */}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 24 }}>
+        <button
+          onClick={() => setFilterAccount('')}
+          style={{
+            padding: '6px 14px', borderRadius: 20, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+            background: !filterAccount ? '#fff' : 'transparent',
+            color: !filterAccount ? '#000' : MUTED,
+            border: `1px solid ${!filterAccount ? '#fff' : BORDER}`,
+          }}
+        >
+          All ({entries.length})
+        </button>
+        {accounts.map(acc => {
+          const color = accountColor(acc)
+          const count = entries.filter(e => e.account === acc).length
+          const active = filterAccount === acc
+          return (
+            <button
+              key={acc}
+              onClick={() => setFilterAccount(active ? '' : acc)}
+              style={{
+                padding: '6px 14px', borderRadius: 20, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                background: active ? color + '22' : 'transparent',
+                color: active ? color : MUTED,
+                border: `1px solid ${active ? color + '60' : BORDER}`,
+              }}
+            >
+              {acc} ({count})
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Cards grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
+        {filtered.map(entry => {
+          const color = accountColor(entry.account)
+          return (
+            <div key={entry.id} style={{
+              background: CARD,
+              border: `1px solid ${BORDER}`,
+              borderTop: `3px solid ${color}`,
+              borderRadius: 10,
+              padding: 18,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}>
+              {/* Header */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{
+                  fontSize: 12, fontWeight: 700, color,
+                  background: color + '15', border: `1px solid ${color}30`,
+                  padding: '3px 10px', borderRadius: 20,
+                }}>
+                  {entry.account}
+                </span>
+                <span style={{ fontSize: 11, color: MUTED }}>{fmtDate(entry.tweet_date)}</span>
+              </div>
+
+              {/* Tweet text */}
+              <div style={{ fontSize: 13, color: TEXT, lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
+                {entry.tweet_text}
+              </div>
+
+              {/* Stats */}
+              <div style={{ display: 'flex', gap: 16, fontSize: 12, color: MUTED }}>
+                {entry.views > 0 && <span>👁 {entry.views.toLocaleString()}</span>}
+                {entry.likes > 0 && <span>❤️ {entry.likes.toLocaleString()}</span>}
+                {entry.comments > 0 && <span>💬 {entry.comments.toLocaleString()}</span>}
+              </div>
+
+              {/* Why it worked */}
+              {entry.explanation && (
+                <div style={{
+                  fontSize: 12, color: '#aaa', lineHeight: 1.6,
+                  padding: '8px 12px', background: '#0d0d0d',
+                  borderRadius: 7, borderLeft: `3px solid ${color}`,
+                }}>
+                  {entry.explanation}
+                </div>
+              )}
+
+              {/* Link */}
+              {entry.tweet_link && (
+                <a href={entry.tweet_link} target="_blank" rel="noreferrer"
+                  style={{ fontSize: 12, color: BLUE, textDecoration: 'none', marginTop: 'auto' }}>
+                  → View on X
+                </a>
+              )}
+            </div>
+          )
+        })}
+      </div>
+
+      {filtered.length === 0 && (
+        <div style={{ textAlign: 'center', padding: '40px 20px', border: `1px dashed ${BORDER}`, borderRadius: 10, color: MUTED, fontSize: 14 }}>
+          No entries for this account.
+        </div>
+      )}
+    </div>
+  )
+}
+
 function SectionLabel({ number, label, color }: { number: string; label: string; color: string }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
@@ -458,12 +614,19 @@ function SectionLabel({ number, label, color }: { number: string; label: string;
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 export default function XOperationsPage() {
+  const [tab, setTab] = useState<'research' | 'database'>('research')
+
+  const tabs = [
+    { id: 'research' as const,  label: 'Research',              color: BLUE },
+    { id: 'database' as const,  label: 'Viral Content Database', color: PURPLE },
+  ]
+
   return (
     <div style={{ minHeight: '100vh', background: BG, padding: '28px 24px 80px', fontFamily: 'system-ui, sans-serif' }}>
       <div style={{ maxWidth: 980, margin: '0 auto' }}>
 
         {/* Page header */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 36, paddingBottom: 24, borderBottom: `1px solid ${BORDER}` }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 28, paddingBottom: 24, borderBottom: `1px solid ${BORDER}` }}>
           <div style={{ width: 40, height: 40, background: '#111', border: `1px solid #2a2a2a`, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>✕</div>
           <div>
             <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800, color: TEXT, letterSpacing: '-0.02em' }}>X Operations</h1>
@@ -471,20 +634,52 @@ export default function XOperationsPage() {
           </div>
         </div>
 
-        {/* Section 1 — Guide */}
-        <div style={{ marginBottom: 40 }}>
-          <SectionLabel number="1" label="X Operations Guide" color={BLUE} />
-          <GuidePanel />
+        {/* Tab switcher */}
+        <div style={{ display: 'flex', gap: 4, marginBottom: 32, borderBottom: `1px solid ${BORDER}`, paddingBottom: 0 }}>
+          {tabs.map(t => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              style={{
+                padding: '10px 20px',
+                background: 'none',
+                border: 'none',
+                borderBottom: tab === t.id ? `2px solid ${t.color}` : '2px solid transparent',
+                color: tab === t.id ? t.color : MUTED,
+                fontSize: 13,
+                fontWeight: tab === t.id ? 700 : 500,
+                cursor: 'pointer',
+                marginBottom: -1,
+                transition: 'color .15s',
+              }}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
 
-        {/* Divider */}
-        <div style={{ height: 1, background: `linear-gradient(to right, ${BORDER}, transparent)`, marginBottom: 40 }} />
+        {/* Research tab */}
+        {tab === 'research' && (
+          <>
+            <div style={{ marginBottom: 40 }}>
+              <SectionLabel number="1" label="X Operations Guide" color={BLUE} />
+              <GuidePanel />
+            </div>
+            <div style={{ height: 1, background: `linear-gradient(to right, ${BORDER}, transparent)`, marginBottom: 40 }} />
+            <div>
+              <SectionLabel number="2" label="Viral Content Research Sheet" color={PURPLE} />
+              <ResearchSheet />
+            </div>
+          </>
+        )}
 
-        {/* Section 2 — Research sheet */}
-        <div>
-          <SectionLabel number="2" label="Viral Content Research Sheet" color={PURPLE} />
-          <ResearchSheet />
-        </div>
+        {/* Database tab */}
+        {tab === 'database' && (
+          <div>
+            <SectionLabel number="" label="Viral Content Database" color={PURPLE} />
+            <ViralDatabase />
+          </div>
+        )}
 
       </div>
     </div>
