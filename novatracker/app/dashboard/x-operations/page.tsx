@@ -24,13 +24,13 @@ const WATCHLIST = [
 
 type ResearchEntry = {
   id: string
-  model_name: string
-  week_start: string
+  tweet_date: string
   account: string
   tweet_text: string
   tweet_link: string | null
   views: number
   likes: number
+  comments: number
   explanation: string | null
   created_at: string
 }
@@ -199,9 +199,7 @@ function GuidePanel() {
 // ── Research sheet ────────────────────────────────────────────────────────────
 function ResearchSheet() {
   const [entries, setEntries]     = useState<ResearchEntry[]>([])
-  const [models, setModels]       = useState<string[]>([])
-  const [filterModel, setFilterModel] = useState('')
-  const [filterWeek, setFilterWeek]   = useState('')
+  const [filterDate, setFilterDate]   = useState('')
   const [saving, setSaving]       = useState(false)
   const [saveMsg, setSaveMsg]     = useState('')
   const [expanded, setExpanded]   = useState<string | null>(null)
@@ -216,27 +214,17 @@ function ResearchSheet() {
   })()
 
   const [form, setForm] = useState({
-    model_name: '',
-    week_start: thisMonday,
+    tweet_date: thisMonday,
     account: WATCHLIST[0],
     tweet_text: '',
     tweet_link: '',
     views: '',
     likes: '',
+    comments: '',
     explanation: '',
   })
 
   useEffect(() => {
-    // Load models
-    fetch('/api/models').then(r => r.json()).then(d => {
-      const names = (Array.isArray(d.models) ? d.models : Array.isArray(d) ? d : [])
-        .map((m: { name: string }) => m.name)
-        .filter(Boolean)
-        .sort()
-      setModels(names)
-      if (names.length > 0 && !form.model_name) setForm(f => ({ ...f, model_name: names[0] }))
-    })
-    // Load entries
     loadEntries()
   }, [])
 
@@ -252,13 +240,13 @@ function ResearchSheet() {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        model_name: form.model_name,
-        week_start: form.week_start,
+        tweet_date: form.tweet_date,
         account: form.account,
         tweet_text: form.tweet_text.trim(),
         tweet_link: form.tweet_link.trim() || null,
         views: parseInt(form.views) || 0,
         likes: parseInt(form.likes) || 0,
+        comments: parseInt(form.comments) || 0,
         explanation: form.explanation.trim() || null,
       }),
     })
@@ -267,7 +255,7 @@ function ResearchSheet() {
     if (d.error) { setSaveMsg(`Error: ${d.error}`); return }
     setSaveMsg('Saved')
     setTimeout(() => setSaveMsg(''), 2000)
-    setForm(f => ({ ...f, tweet_text: '', tweet_link: '', views: '', likes: '', explanation: '' }))
+    setForm(f => ({ ...f, tweet_text: '', tweet_link: '', views: '', likes: '', comments: '', explanation: '' }))
     loadEntries()
   }
 
@@ -278,12 +266,11 @@ function ResearchSheet() {
   }
 
   const filtered = entries.filter(e => {
-    if (filterModel && e.model_name !== filterModel) return false
-    if (filterWeek && e.week_start !== filterWeek) return false
+    if (filterDate && e.tweet_date !== filterDate) return false
     return true
   })
 
-  const uniqueWeeks = [...new Set(entries.map(e => e.week_start))].sort().reverse()
+  const uniqueDates = [...new Set(entries.map(e => e.tweet_date))].sort().reverse()
 
   function fmtWeek(iso: string) {
     return new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -300,16 +287,10 @@ function ResearchSheet() {
         <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10, padding: 20, marginBottom: 28 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: MUTED, marginBottom: 16, textTransform: 'uppercase', letterSpacing: '0.07em' }}>Log new entry</div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14, marginBottom: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
             <Field>
-              <Label>Model</Label>
-              <select value={form.model_name} onChange={e => setForm(f => ({ ...f, model_name: e.target.value }))} style={inputStyle}>
-                {models.map(m => <option key={m}>{m}</option>)}
-              </select>
-            </Field>
-            <Field>
-              <Label>Week starting</Label>
-              <input type="date" value={form.week_start} onChange={e => setForm(f => ({ ...f, week_start: e.target.value }))} style={inputStyle} />
+              <Label>Tweet date</Label>
+              <input type="date" value={form.tweet_date} onChange={e => setForm(f => ({ ...f, tweet_date: e.target.value }))} style={inputStyle} />
             </Field>
             <Field>
               <Label>Account researched</Label>
@@ -328,7 +309,7 @@ function ResearchSheet() {
             </Field>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 14, marginBottom: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr', gap: 14, marginBottom: 14 }}>
             <Field>
               <Label>Tweet link</Label>
               <input value={form.tweet_link} onChange={e => setForm(f => ({ ...f, tweet_link: e.target.value }))}
@@ -342,6 +323,11 @@ function ResearchSheet() {
             <Field>
               <Label>Likes</Label>
               <input type="number" value={form.likes} onChange={e => setForm(f => ({ ...f, likes: e.target.value }))}
+                placeholder="0" style={inputStyle} />
+            </Field>
+            <Field>
+              <Label>Comments</Label>
+              <input type="number" value={form.comments} onChange={e => setForm(f => ({ ...f, comments: e.target.value }))}
                 placeholder="0" style={inputStyle} />
             </Field>
           </div>
@@ -367,25 +353,17 @@ function ResearchSheet() {
         {entries.length > 0 && (
           <div style={{ display: 'flex', gap: 12, marginBottom: 16, alignItems: 'flex-end', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Label>Filter by model</Label>
-              <select value={filterModel} onChange={e => setFilterModel(e.target.value)}
+              <Label>Filter by date</Label>
+              <select value={filterDate} onChange={e => setFilterDate(e.target.value)}
                 style={{ ...inputStyle, width: 180 }}>
-                <option value="">All models</option>
-                {models.map(m => <option key={m}>{m}</option>)}
+                <option value="">All dates</option>
+                {uniqueDates.map(d => <option key={d} value={d}>{fmtWeek(d)}</option>)}
               </select>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Label>Filter by week</Label>
-              <select value={filterWeek} onChange={e => setFilterWeek(e.target.value)}
-                style={{ ...inputStyle, width: 180 }}>
-                <option value="">All weeks</option>
-                {uniqueWeeks.map(w => <option key={w} value={w}>w/c {fmtWeek(w)}</option>)}
-              </select>
-            </div>
-            {(filterModel || filterWeek) && (
-              <button onClick={() => { setFilterModel(''); setFilterWeek('') }}
+            {filterDate && (
+              <button onClick={() => setFilterDate('')}
                 style={{ padding: '9px 14px', background: 'none', border: `1px solid ${BORDER}`, borderRadius: 8, color: MUTED, cursor: 'pointer', fontSize: 13 }}>
-                Clear filters
+                Clear filter
               </button>
             )}
             <span style={{ fontSize: 12, color: MUTED, marginLeft: 'auto', alignSelf: 'center' }}>{filtered.length} of {entries.length} entries</span>
@@ -412,8 +390,7 @@ function ResearchSheet() {
                     onClick={() => setExpanded(isOpen ? null : entry.id)}
                     style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 16px', cursor: 'pointer' }}
                   >
-                    <div style={{ fontSize: 12, fontWeight: 700, color: PURPLE, minWidth: 110, flexShrink: 0 }}>{entry.model_name}</div>
-                    <div style={{ fontSize: 11, color: MUTED, minWidth: 90, flexShrink: 0 }}>w/c {fmtWeek(entry.week_start)}</div>
+                    <div style={{ fontSize: 11, color: MUTED, minWidth: 90, flexShrink: 0 }}>{fmtWeek(entry.tweet_date)}</div>
                     <div style={{ fontSize: 12, color: AMBER, minWidth: 100, flexShrink: 0 }}>{entry.account}</div>
                     <div style={{ fontSize: 13, color: TEXT, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {entry.tweet_text}
@@ -421,6 +398,7 @@ function ResearchSheet() {
                     <div style={{ display: 'flex', gap: 16, flexShrink: 0, fontSize: 12, color: MUTED }}>
                       {entry.views > 0 && <span>👁 {entry.views.toLocaleString()}</span>}
                       {entry.likes > 0 && <span>❤️ {entry.likes.toLocaleString()}</span>}
+                      {entry.comments > 0 && <span>💬 {entry.comments.toLocaleString()}</span>}
                     </div>
                     <span style={{ color: MUTED, fontSize: 11, transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}>▼</span>
                   </div>
@@ -440,6 +418,7 @@ function ResearchSheet() {
                         )}
                         {entry.views > 0 && <span style={{ fontSize: 12, color: MUTED }}>👁 {entry.views.toLocaleString()} views</span>}
                         {entry.likes > 0 && <span style={{ fontSize: 12, color: MUTED }}>❤️ {entry.likes.toLocaleString()} likes</span>}
+                        {entry.comments > 0 && <span style={{ fontSize: 12, color: MUTED }}>💬 {entry.comments.toLocaleString()} comments</span>}
                       </div>
                       {entry.explanation && (
                         <div style={{ fontSize: 13, color: '#aaa', padding: '8px 12px', background: '#0d0d0d', borderRadius: 7, borderLeft: `3px solid ${AMBER}`, marginBottom: 12 }}>
