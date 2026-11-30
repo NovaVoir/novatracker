@@ -281,6 +281,10 @@ export default function RevenueDashboard() {
       const initRes  = await fetch('/api/fansly/initiate-login')
       const initJson = await initRes.json()
 
+      if (initJson.errors?.length) {
+        setFanslyMsg(`Login failed: ${initJson.errors.join(' | ')}`)
+      }
+
       if (initJson.needs2fa?.length) {
         setTwoFAAccounts(initJson.needs2fa)
         setFanslySyncStatus('idle')
