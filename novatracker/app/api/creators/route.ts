@@ -1,14 +1,41 @@
 import { NextRequest } from 'next/server'
-import { getSupabase } from '@/lib/supabase'
+import { getSupabaseAdmin as getSupabase } from '@/lib/supabase'
 
-export async function GET() {
+async function cascadeRename(sb: ReturnType<typeof getSupabase>, oldName: string, newName: string) {
+  await Promise.all([
+    sb.from('revenue_daily').update({ model_name: newName }).eq('model_name', oldName),
+    sb.from('running_costs').update({ model_name: newName }).eq('model_name', oldName),
+    sb.from('salary_payments').update({ model_name: newName }).eq('model_name', oldName),
+    sb.from('gg_selling').update({ model: newName }).eq('model', oldName),
+    sb.from('models').update({ name: newName }).eq('name', oldName),
+    sb.from('fansly_launch_tracker').update({ model_name: newName }).eq('model_name', oldName),
+  ])
+}
+
+export async function GET(req: NextRequest) {
   const sb = getSupabase()
-  const { data, error } = await sb
-    .from('creators')
-    .select('*, accounts(*)')
-    .order('name', { ascending: true })
+  const includeArchived = req.nextUrl.searchParams.get('include_archived') === 'true'
+
+  let query = sb.from('creators').select('*, accounts(*)').order('name', { ascending: true })
+  if (!includeArchived) query = query.neq('status', 'archived')
+
+  const { data, error } = await query
   if (error) return Response.json({ error: error.message }, { status: 500 })
-  return Response.json({ creators: data || [] })
+
+  // Strip plaintext passwords before sending to client; expose has_password flag instead
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const creators = (data || []).map((c: any) => ({
+    ...c,
+    accounts: (c.accounts || []).map((a: any) => ({
+      ...a,
+      has_password: !!a.password,
+      has_token: !!a.fansly_token,
+      password: undefined,
+      fansly_token: undefined,
+    })),
+  }))
+
+  return Response.json({ creators })
 }
 
 export async function POST(req: NextRequest) {
@@ -32,8 +59,28 @@ export async function PUT(req: NextRequest) {
   const { id, ...rest } = await req.json()
   if (!id) return Response.json({ error: 'id is required' }, { status: 400 })
 
+  // Fetch current record before updating so we can detect name changes
+  const { data: current } = await sb.from('creators').select('name').eq('id', id).single()
+  const oldName = current?.name as string | undefined
+
   const { data, error } = await sb.from('creators').update(rest).eq('id', id).select().single()
   if (error) return Response.json({ error: error.message }, { status: 500 })
+
+  // Cascade name change to every table that stores model name as a plain string
+  if (rest.name && oldName && rest.name !== oldName) {
+    await cascadeRename(sb, oldName, rest.name)
+  }
+
+  // When archiving a creator, deactivate all their accounts (stops the Fansly scraper)
+  if (rest.status === 'archived') {
+    await sb.from('accounts').update({ active: false }).eq('creator_id', id)
+  }
+
+  // Sync photo_url to the legacy models table so all other pages stay in sync
+  if (rest.photo_url && data?.name) {
+    await sb.from('models').update({ photo_url: rest.photo_url }).eq('name', data.name)
+  }
+
   return Response.json({ creator: data })
 }
 
