@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
     .from('accounts')
     .select(includeTokens
       ? '*, creators(id, name, color, photo_url)'
-      : 'id, creator_id, platform, persona_name, split_percentage, username, email, active, created_at, creators(id, name, color, photo_url)'
+      : 'id, creator_id, platform, persona_name, split_percentage, username, email, password, active, created_at, creators(id, name, color, photo_url)'
     )
     .order('platform', { ascending: true })
 
