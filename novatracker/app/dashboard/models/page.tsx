@@ -47,6 +47,7 @@ interface Account {
   email: string | null
   infloww_name: string | null
   has_token: boolean
+  has_password: boolean
   active: boolean
 }
 
@@ -124,6 +125,42 @@ function FormInput({ label, value, onChange, type = 'text', placeholder = '', au
           padding: '8px 12px', color: '#eee', fontSize: 13, outline: 'none', width: '100%', boxSizing: 'border-box',
         }}
       />
+    </div>
+  )
+}
+
+function PasswordInput({ label, value, onChange, placeholder = '' }: {
+  label: string; value: string; onChange: (v: string) => void; placeholder?: string
+}) {
+  const [show, setShow] = useState(false)
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <label style={{ fontSize: 11, color: MUTED, fontWeight: 600, letterSpacing: 0.5, textTransform: 'uppercase' }}>{label}</label>
+      <div style={{ position: 'relative' }}>
+        <input
+          type={show ? 'text' : 'password'}
+          value={value}
+          placeholder={placeholder}
+          onChange={e => onChange(e.target.value)}
+          autoComplete="new-password"
+          style={{
+            background: CARD2, border: `1px solid ${BORDER}`, borderRadius: 8,
+            padding: '8px 40px 8px 12px', color: '#eee', fontSize: 13, outline: 'none',
+            width: '100%', boxSizing: 'border-box',
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => setShow(s => !s)}
+          style={{
+            position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)',
+            background: 'none', border: 'none', cursor: 'pointer', color: MUTED,
+            fontSize: 13, padding: 2,
+          }}
+        >
+          {show ? '🙈' : '👁'}
+        </button>
+      </div>
     </div>
   )
 }
@@ -1728,8 +1765,8 @@ export default function ModelsPage() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                       <FormSelect label="Platform" value={cf.acct_platform} onChange={v => setCreatorForm(f => ({ ...f, acct_platform: v }))} options={ALL_PLATFORMS.map(p => ({ value: p, label: PLATFORM_META[p]?.label ?? p }))} />
                       <FormInput label="Account Name / Persona" value={cf.acct_persona} onChange={v => setCreatorForm(f => ({ ...f, acct_persona: v }))} placeholder={cf.name || 'Display name on this account'} />
-                      <FormInput label="Login Email" value={cf.acct_email} onChange={v => setCreatorForm(f => ({ ...f, acct_email: v }))} type="text" placeholder="email or username" autoComplete="off" />
-                      <FormInput label="Password" value={cf.acct_password} onChange={v => setCreatorForm(f => ({ ...f, acct_password: v }))} type="password" autoComplete="new-password" />
+                      <FormInput label="Login Email / Username" value={cf.acct_email} onChange={v => setCreatorForm(f => ({ ...f, acct_email: v }))} type="text" placeholder="email or username" autoComplete="off" />
+                      <PasswordInput label="Password" value={cf.acct_password} onChange={v => setCreatorForm(f => ({ ...f, acct_password: v }))} />
                     </div>
                   </>
                 )}
@@ -1777,9 +1814,21 @@ export default function ModelsPage() {
                   <FormInput label="Account Name / Persona" value={af.persona_name} onChange={v => setAccountForm(f => ({ ...f, persona_name: v }))}
                     placeholder={modal.type === 'add_account' ? (modal as { creator: Creator }).creator.name : ''} />
                   <FormInput label="Username" value={af.username} onChange={v => setAccountForm(f => ({ ...f, username: v }))} placeholder="@username" autoComplete="off" />
-                  <FormInput label="Login Email" value={af.email} onChange={v => setAccountForm(f => ({ ...f, email: v }))} type="text" placeholder="email or username" autoComplete="off" />
-                  <FormInput label="Password" value={af.password} onChange={v => setAccountForm(f => ({ ...f, password: v }))} type="password"
-                    placeholder={modal.type === 'edit_account' ? '(leave blank to keep existing)' : ''} autoComplete="new-password" />
+                  <FormInput label="Login Email / Username" value={af.email} onChange={v => setAccountForm(f => ({ ...f, email: v }))} type="text" placeholder="email or username" autoComplete="off" />
+                  <div>
+                    <PasswordInput label="Password" value={af.password} onChange={v => setAccountForm(f => ({ ...f, password: v }))}
+                      placeholder={modal.type === 'edit_account' ? 'leave blank to keep existing' : 'enter password'} />
+                    {modal.type === 'edit_account' && (modal as { account: Account }).account.has_password && af.password === '' && (
+                      <div style={{ marginTop: 6, fontSize: 11, color: GREEN, display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <span>✓</span> Password stored
+                      </div>
+                    )}
+                    {modal.type === 'edit_account' && !(modal as { account: Account }).account.has_password && (
+                      <div style={{ marginTop: 6, fontSize: 11, color: '#f59e0b', display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <span>⚠</span> No password stored — enter one to enable auto-login
+                      </div>
+                    )}
+                  </div>
                   {isFanslyAcct && (
                     <FormInput label="Fansly Token (optional)" value={af.fansly_token} onChange={v => setAccountForm(f => ({ ...f, fansly_token: v }))}
                       placeholder={modal.type === 'edit_account' ? '(leave blank to keep existing)' : 'Paste from browser DevTools'} />

@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { getSupabase } from '@/lib/supabase'
+import { getSupabaseAdmin as getSupabase } from '@/lib/supabase'
 
 export async function GET(req: NextRequest) {
   const sb = getSupabase()
@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
   const rows = (data || []).map((r: any) => ({
     ...r,
     has_token: !!r.fansly_token,
+    has_password: !!r.password,
     fansly_token: includeTokens ? r.fansly_token : undefined,
     password: undefined,
   }))
