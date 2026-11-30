@@ -135,14 +135,19 @@ function PasswordInput({ label, value, onChange, placeholder = '' }: {
   const [show, setShow] = useState(false)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <label style={{ fontSize: 11, color: MUTED, fontWeight: 600, letterSpacing: 0.5, textTransform: 'uppercase' }}>{label}</label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <label style={{ fontSize: 11, color: MUTED, fontWeight: 600, letterSpacing: 0.5, textTransform: 'uppercase' }}>{label}</label>
+        {value.length > 0 && (
+          <span style={{ fontSize: 11, color: GREEN, fontWeight: 600 }}>{value.length} chars entered</span>
+        )}
+      </div>
       <div style={{ position: 'relative' }}>
         <input
           type={show ? 'text' : 'password'}
           value={value}
           placeholder={placeholder}
           onChange={e => onChange(e.target.value)}
-          autoComplete="new-password"
+          autoComplete="off"
           style={{
             background: CARD2, border: `1px solid ${BORDER}`, borderRadius: 8,
             padding: '8px 40px 8px 12px', color: '#eee', fontSize: 13, outline: 'none',
