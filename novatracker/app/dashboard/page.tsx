@@ -81,6 +81,11 @@ export default function RevenueDashboard() {
   const [fanslySyncStatus, setFanslySyncStatus] = useState<'idle' | 'syncing' | 'done' | 'error'>('idle')
   const [fanslyProgress, setFanslyProgress] = useState(0)   // 0-100
   const [fanslyMsg, setFanslyMsg] = useState<string>('')
+
+  type TwoFAEntry = { id: string; platform: string; modelName: string; twofa_token: string }
+  const [twoFAAccounts, setTwoFAAccounts] = useState<TwoFAEntry[]>([])
+  const [twoFACodes, setTwoFACodes] = useState<Record<string, string>>({})
+  const [twoFALoading, setTwoFALoading] = useState(false)
   const [skippedAccounts, setSkippedAccounts] = useState<string[]>([])
   const [ofProgress,     setOfProgress]     = useState(0)   // 0-100 (timer-animated)
   const [modelsOpen, setModelsOpen] = useState(false)
@@ -194,96 +199,108 @@ export default function RevenueDashboard() {
 
   useEffect(() => { syncRevenue() }, [syncRevenue])
 
-  const syncFanslyViaTokens = useCallback(async () => {
+  const runFanslySync = useCallback(async () => {
     const res = await fetch('/api/fansly/sync-revenue?days=7')
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const json = await res.json()
-    if (json.message) setFanslyMsg(json.message)
-    else if (json.errors?.length) setFanslyMsg(json.errors.join(', '))
+    const displayErrors = (json.errors ?? []).filter((e: string) => !e.includes('__needs_login__'))
+    if (displayErrors.length) setFanslyMsg(displayErrors.join(' | '))
     else if (json.synced?.length) setFanslyMsg(`Updated: ${json.synced.join(', ')}`)
     return json
   }, [])
+
+  const submitTwoFA = useCallback(async () => {
+    setTwoFALoading(true)
+    setFanslyMsg('')
+    try {
+      const payload = twoFAAccounts.map(a => ({
+        id: a.id,
+        twofa_token: a.twofa_token,
+        code: twoFACodes[a.id] ?? '',
+      }))
+      const res  = await fetch('/api/fansly/complete-login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const json = await res.json()
+      setTwoFAAccounts([])
+      setTwoFACodes({})
+      if (json.errors?.length && !json.saved?.length) {
+        // All 2FA attempts failed — show error and stop
+        setFanslyMsg(json.errors.join(' | '))
+        setFanslySyncStatus('error')
+        setTimeout(() => setFanslySyncStatus('idle'), 5000)
+        return
+      }
+      if (json.errors?.length) setFanslyMsg(json.errors.join(' | '))
+      // Now run the sync with the fresh tokens
+      setFanslySyncStatus('syncing')
+      await runFanslySync()
+      setFanslyProgress(100)
+      setFanslySyncStatus('done')
+      await fetchData()
+      setTimeout(() => { setFanslySyncStatus('idle'); setFanslyProgress(0) }, 4000)
+    } catch (e) {
+      setFanslyMsg(String(e))
+      setFanslySyncStatus('error')
+      setTimeout(() => setFanslySyncStatus('idle'), 4000)
+    } finally {
+      setTwoFALoading(false)
+    }
+  }, [twoFAAccounts, twoFACodes, runFanslySync, fetchData])
 
   const syncFansly = useCallback(async () => {
     setFanslySyncStatus('syncing')
     setFanslyProgress(0)
     setFanslyMsg('')
-    const syncStartedAt = Date.now()
-
-    // First try the local Playwright scraper; if it's not running, fall back to server-side token sync
-    let scraperAvailable = false
+    setTwoFAAccounts([])
+    setTwoFACodes({})
     try {
-      const ping = await fetch('http://localhost:3001/status', { signal: AbortSignal.timeout(3000) })
-      scraperAvailable = ping.ok
-    } catch { scraperAvailable = false }
+      // Step 1: try sync with stored tokens
+      const syncRes  = await fetch('/api/fansly/sync-revenue?days=7')
+      const syncJson = await syncRes.json()
 
-    if (!scraperAvailable) {
-      // Scraper not running — use stored tokens directly
-      try {
-        await syncFanslyViaTokens()
+      const needsLogin = (syncJson.errors ?? [])
+        .filter((e: string) => e.includes('__needs_login__'))
+        .map((e: string) => e.replace(': __needs_login__', ''))
+
+      const realErrors = (syncJson.errors ?? []).filter((e: string) => !e.includes('__needs_login__'))
+
+      if (!needsLogin.length) {
+        // All tokens valid — sync complete
+        if (realErrors.length) setFanslyMsg(realErrors.join(' | '))
         setFanslyProgress(100)
         setFanslySyncStatus('done')
         await fetchData()
         setTimeout(() => { setFanslySyncStatus('idle'); setFanslyProgress(0) }, 4000)
-      } catch {
-        setFanslySyncStatus('error')
-        setFanslyProgress(0)
-        setTimeout(() => setFanslySyncStatus('idle'), 4000)
-      }
-      return
-    }
-
-    try {
-      const res = await fetch('http://localhost:3001/sync', { signal: AbortSignal.timeout(5000) })
-      if (!res.ok) {
-        setFanslySyncStatus('error')
-        setFanslyProgress(0)
-        setTimeout(() => setFanslySyncStatus('idle'), 4000)
         return
       }
-      await new Promise(r => setTimeout(r, 3000))
-      const deadline = setTimeout(() => {
-        clearInterval(poll)
-        setFanslySyncStatus('error')
+
+      // Step 2: some tokens expired/missing — initiate login only for those
+      const initRes  = await fetch('/api/fansly/initiate-login')
+      const initJson = await initRes.json()
+
+      if (initJson.needs2fa?.length) {
+        setTwoFAAccounts(initJson.needs2fa)
+        setFanslySyncStatus('idle')
         setFanslyProgress(0)
-        setTimeout(() => setFanslySyncStatus('idle'), 4000)
-      }, 15 * 60 * 1000)
-      const poll = setInterval(async () => {
-        try {
-          const [statusRes, progressRes] = await Promise.all([
-            fetch('http://localhost:3001/status',   { signal: AbortSignal.timeout(3000) }),
-            fetch('http://localhost:3001/progress', { signal: AbortSignal.timeout(3000) }),
-          ])
-          const statusJson   = await statusRes.json()
-          const progressJson = await progressRes.json()
-          // Update progress bar based on models processed
-          if (progressJson.total > 0) {
-            setFanslyProgress(Math.min(95, Math.round((progressJson.current / progressJson.total) * 100)))
-          } else if (progressJson.current > 0) {
-            // Total not known yet — use estimated 15 accounts
-            setFanslyProgress(Math.min(95, Math.round((progressJson.current / 15) * 100)))
-          }
-          const lastRunMs = statusJson.lastRun ? new Date(statusJson.lastRun).getTime() : 0
-          if (!statusJson.isRunning && lastRunMs > syncStartedAt) {
-            clearTimeout(deadline)
-            clearInterval(poll)
-            // Also run server-side token sync to pick up any freshly saved tokens
-            syncFanslyViaTokens().catch(() => {})
-            setFanslyProgress(100)
-            setFanslySyncStatus('done')
-            await fetchData()
-            setTimeout(() => { setFanslySyncStatus('idle'); setFanslyProgress(0) }, 4000)
-          }
-        } catch {
-          // Status check failed — keep polling
-        }
-      }, 5000)
-    } catch {
+        return
+      }
+
+      // Login succeeded without 2FA (shouldn't happen but handle it)
+      await runFanslySync()
+      setFanslyProgress(100)
+      setFanslySyncStatus('done')
+      await fetchData()
+      setTimeout(() => { setFanslySyncStatus('idle'); setFanslyProgress(0) }, 4000)
+    } catch (e) {
+      setFanslyMsg(String(e))
       setFanslySyncStatus('error')
       setFanslyProgress(0)
       setTimeout(() => setFanslySyncStatus('idle'), 4000)
     }
-  }, [fetchData])
+  }, [fetchData, runFanslySync])
 
   // Update "X min ago" label every minute
   useEffect(() => {
@@ -792,6 +809,67 @@ export default function RevenueDashboard() {
           )}
         </div>
       </div>
+
+      {/* 2FA modal */}
+      {twoFAAccounts.length > 0 && (
+        <div style={{
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999,
+        }}>
+          <div style={{
+            background: '#111', border: '1px solid #2a2a2a', borderRadius: 12,
+            padding: '28px 32px', width: 420, maxWidth: '90vw',
+          }}>
+            <div style={{ fontSize: 15, fontWeight: 600, color: '#fff', marginBottom: 6 }}>Fansly 2FA Required</div>
+            <div style={{ fontSize: 12, color: '#666', marginBottom: 20 }}>
+              Enter the 2FA code from each account&apos;s authenticator app.
+            </div>
+            {twoFAAccounts.map(a => (
+              <div key={a.id} style={{ marginBottom: 14 }}>
+                <div style={{ fontSize: 12, color: '#aaa', marginBottom: 4 }}>
+                  {a.modelName} <span style={{ color: '#555' }}>({a.platform})</span>
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={8}
+                  placeholder="000000"
+                  value={twoFACodes[a.id] ?? ''}
+                  onChange={e => setTwoFACodes(prev => ({ ...prev, [a.id]: e.target.value }))}
+                  style={{
+                    width: '100%', background: '#1a1a1a', border: '1px solid #333',
+                    borderRadius: 6, padding: '8px 12px', color: '#fff',
+                    fontSize: 18, letterSpacing: 4, fontFamily: 'monospace',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </div>
+            ))}
+            <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
+              <button
+                onClick={submitTwoFA}
+                disabled={twoFALoading}
+                style={{
+                  flex: 1, background: '#8b5cf6', border: 'none', borderRadius: 6,
+                  padding: '10px 0', color: '#fff', fontWeight: 600, fontSize: 13,
+                  cursor: twoFALoading ? 'not-allowed' : 'pointer', opacity: twoFALoading ? 0.6 : 1,
+                }}
+              >
+                {twoFALoading ? 'Verifying…' : 'Confirm & Sync'}
+              </button>
+              <button
+                onClick={() => { setTwoFAAccounts([]); setTwoFACodes({}) }}
+                style={{
+                  background: 'none', border: '1px solid #333', borderRadius: 6,
+                  padding: '10px 16px', color: '#666', fontSize: 13, cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {loading && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 200, color: '#555', fontSize: 14 }}>
