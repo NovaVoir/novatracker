@@ -1458,7 +1458,11 @@ export default function ModelsPage() {
 
     const res  = await fetch('/api/accounts', { method: isEdit ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const json = await res.json()
-    if (json.error) { setError(json.error); setSaving(false); return }
+    if (json.error) { setError(`${json.error} | debug: ${JSON.stringify(json.debug)}`); setSaving(false); return }
+    if (json.debug) console.log('[saveAccount debug]', json.debug)
+    if (isEdit && json.debug && !json.debug.passwordReceived) {
+      setError('Password was not received by the server — please try again'); setSaving(false); return
+    }
     setModal(null); setSaving(false); load()
   }
 

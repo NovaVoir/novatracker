@@ -54,16 +54,19 @@ export async function POST(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   const sb = getSupabase()
-  const { id, ...rest } = await req.json()
+  const body = await req.json()
+  const { id, ...rest } = body
   if (!id) return Response.json({ error: 'id is required' }, { status: 400 })
+
+  const passwordReceived = typeof rest.password === 'string' && rest.password.length > 0
 
   // Never wipe password/token if not provided
   if (rest.password === '' || rest.password === undefined) delete rest.password
   if (rest.fansly_token === '' || rest.fansly_token === undefined) delete rest.fansly_token
 
   const { data, error } = await sb.from('accounts').update(rest).eq('id', id).select().single()
-  if (error) return Response.json({ error: error.message }, { status: 500 })
-  return Response.json({ account: data })
+  if (error) return Response.json({ error: error.message, debug: { passwordReceived, fields: Object.keys(rest) } }, { status: 500 })
+  return Response.json({ account: data, debug: { passwordReceived, savedPasswordLength: (data as any)?.password?.length ?? 0 } })
 }
 
 export async function DELETE(req: NextRequest) {
