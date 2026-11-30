@@ -73,6 +73,8 @@ interface Creator {
   start_date: string | null
   dropped_date: string | null
   onboarding_triggered: boolean
+  instagram_url: string | null
+  x_url: string | null
   accounts: Account[]
 }
 
@@ -83,6 +85,7 @@ const EMPTY_CREATOR = {
   salary_amount: '' as string | number,
   salary_frequency: 'monthly', salary_day: '' as string | number,
   infloww_name: '', color: PRESET_COLORS[5], notes: '', start_date: '',
+  instagram_url: '', x_url: '',
   acct_platform: 'onlyfans_1st', acct_persona: '', acct_email: '', acct_password: '',
 }
 
@@ -1158,7 +1161,7 @@ export default function ModelsPage() {
   const [loading, setLoading]             = useState(true)
   const [saving, setSaving]               = useState(false)
   const [error, setError]                 = useState<string | null>(null)
-  const [tab, setTab]                     = useState<'active' | 'archived' | 'reports' | 'onboarding'>('active')
+  const [tab, setTab]                     = useState<'active' | 'archived' | 'reports' | 'onboarding' | 'social'>('active')
   const [dropTarget, setDropTarget]       = useState<Creator | null>(null)
   const [inflowwCreators, setInflowwCreators] = useState<InflowwCreator[]>([])
   const [inflowwLoaded, setInflowwLoaded] = useState(false)
@@ -1366,6 +1369,7 @@ export default function ModelsPage() {
       salary_day: c.salary_day ?? '',
       infloww_name: c.infloww_name ?? '', color: c.color,
       notes: c.notes ?? '', start_date: c.start_date ?? '',
+      instagram_url: c.instagram_url ?? '', x_url: c.x_url ?? '',
       acct_platform: 'onlyfans_1st', acct_persona: '', acct_email: '', acct_password: '',
     })
     setError(null); setModal({ type: 'edit_creator', creator: c })
@@ -1407,6 +1411,8 @@ export default function ModelsPage() {
       infloww_name: creatorForm.infloww_name.trim() || null,
       color: creatorForm.color, notes: creatorForm.notes.trim() || null,
       start_date: creatorForm.start_date || null,
+      instagram_url: creatorForm.instagram_url.trim() || null,
+      x_url: creatorForm.x_url.trim() || null,
     }
     const res  = await fetch('/api/creators', { method: isEdit ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const json = await res.json()
@@ -1574,6 +1580,7 @@ export default function ModelsPage() {
           ['archived',    `Archived (${archivedCreators.length})`,    RED],
           ['reports',     `Reports (${reports.length})`,              ORANGE],
           ['onboarding',  'Onboarding',                               GREEN],
+          ['social',      'Social',                                   '#E1306C'],
         ] as const).map(([key, label, accent]) => (
           <button key={key} onClick={() => setTab(key)} style={{
             padding: '8px 18px', borderRadius: '8px 8px 0 0', border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600,
@@ -1677,6 +1684,68 @@ export default function ModelsPage() {
         <OnboardingChecklist role={currentUser.role} username={currentUser.username} />
       )}
 
+      {/* Social media quick-access */}
+      {!loading && tab === 'social' && (
+        <div>
+          <p style={{ color: '#444', fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.6, margin: '0 0 20px' }}>
+            Click to open — edit via each model&apos;s profile
+          </p>
+          {activeCreators.filter(c => c.instagram_url || c.x_url).length === 0 ? (
+            <div style={{ textAlign: 'center', padding: 60, color: MUTED }}>
+              No social links yet. Edit a model to add their Instagram or X username.
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 16 }}>
+              {activeCreators.filter(c => c.instagram_url || c.x_url).map(creator => (
+                <div key={creator.id} style={{
+                  background: CARD, border: `1px solid ${BORDER}`, borderRadius: 14,
+                  padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12,
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    {creator.photo_url
+                      ? <img src={creator.photo_url} style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', border: `2px solid ${creator.color}` }} alt="" />
+                      : <div style={{ width: 36, height: 36, borderRadius: '50%', background: creator.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 700, color: '#fff' }}>{creator.name[0]}</div>
+                    }
+                    <span style={{ fontWeight: 700, fontSize: 15, color: '#eee' }}>{creator.name}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    {creator.instagram_url && (
+                      <a
+                        href={creator.instagram_url.startsWith('http') ? creator.instagram_url : `https://instagram.com/${creator.instagram_url.replace(/^@/, '')}`}
+                        target="_blank" rel="noopener noreferrer"
+                        style={{
+                          flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+                          padding: '9px 12px', borderRadius: 10, textDecoration: 'none', fontWeight: 600, fontSize: 13,
+                          background: 'linear-gradient(135deg, #f09433, #e6683c, #dc2743, #cc2366, #bc1888)',
+                          color: '#fff',
+                        }}
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z"/></svg>
+                        Instagram
+                      </a>
+                    )}
+                    {creator.x_url && (
+                      <a
+                        href={creator.x_url.startsWith('http') ? creator.x_url : `https://x.com/${creator.x_url.replace(/^@/, '')}`}
+                        target="_blank" rel="noopener noreferrer"
+                        style={{
+                          flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+                          padding: '9px 12px', borderRadius: 10, textDecoration: 'none', fontWeight: 600, fontSize: 13,
+                          background: '#000', border: '1px solid #333', color: '#fff',
+                        }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.736l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+                        X
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Active models */}
       {!loading && tab === 'active' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -1764,6 +1833,8 @@ export default function ModelsPage() {
                   <ColorPicker value={cf.color} onChange={v => setCreatorForm(f => ({ ...f, color: v }))} />
                   <FormInput label="Notes" value={cf.notes} onChange={v => setCreatorForm(f => ({ ...f, notes: v }))} />
                   <FormInput label="Start Date" value={cf.start_date} onChange={v => setCreatorForm(f => ({ ...f, start_date: v }))} type="date" />
+                  <FormInput label="Instagram Username" value={cf.instagram_url} onChange={v => setCreatorForm(f => ({ ...f, instagram_url: v }))} placeholder="e.g. sabrina.nova" />
+                  <FormInput label="X (Twitter) Username" value={cf.x_url} onChange={v => setCreatorForm(f => ({ ...f, x_url: v }))} placeholder="e.g. sabrina_nova" />
                 </div>
                 {modal.type === 'add_creator' && (
                   <>
@@ -1837,6 +1908,23 @@ export default function ModelsPage() {
                       </div>
                     )}
                   </div>
+                  {((modal.type === 'edit_account' && (modal as { account: Account }).account.platform.startsWith('fansly')) ||
+                    (modal.type === 'add_account' && af.platform.startsWith('fansly'))) && (
+                    <div>
+                      <PasswordInput label="Fansly Token (paste from browser)" value={af.fansly_token} onChange={v => setAccountForm(f => ({ ...f, fansly_token: v }))}
+                        placeholder="paste token from DevTools → Network → any apiv3.fansly.com request → Authorization header" />
+                      {modal.type === 'edit_account' && (modal as { account: Account }).account.has_token && af.fansly_token === '' && (
+                        <div style={{ marginTop: 6, fontSize: 11, color: GREEN, display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <span>⚡</span> Token stored — leave blank to keep existing
+                        </div>
+                      )}
+                      {modal.type === 'edit_account' && !(modal as { account: Account }).account.has_token && (
+                        <div style={{ marginTop: 6, fontSize: 11, color: '#f59e0b', display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <span>⚠</span> No token — log into Fansly in browser, then paste from DevTools
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <FormInput label="Revenue Split (e.g. 0.50 = 50%)" value={String(af.split_percentage)} onChange={v => setAccountForm(f => ({ ...f, split_percentage: v }))} type="number" placeholder="Leave blank for salary models" />
                 </div>
                 {modal.type === 'edit_account' && (
