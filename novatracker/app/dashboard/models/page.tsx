@@ -1811,9 +1811,8 @@ export default function ModelsPage() {
                       {PLATFORM_META[(modal as { account: Account }).account.platform]?.label}
                     </div>
                   )}
-                  <FormInput label="Account Name / Persona" value={af.persona_name} onChange={v => setAccountForm(f => ({ ...f, persona_name: v }))}
+                  <FormInput label="Account Name" value={af.persona_name} onChange={v => setAccountForm(f => ({ ...f, persona_name: v }))}
                     placeholder={modal.type === 'add_account' ? (modal as { creator: Creator }).creator.name : ''} />
-                  <FormInput label="Username" value={af.username} onChange={v => setAccountForm(f => ({ ...f, username: v }))} placeholder="@username" autoComplete="off" />
                   <FormInput label="Login Email / Username" value={af.email} onChange={v => setAccountForm(f => ({ ...f, email: v }))} type="text" placeholder="email or username" autoComplete="off" />
                   <div>
                     <PasswordInput label="Password" value={af.password} onChange={v => setAccountForm(f => ({ ...f, password: v }))}
@@ -1829,25 +1828,6 @@ export default function ModelsPage() {
                       </div>
                     )}
                   </div>
-                  {isFanslyAcct && (
-                    <FormInput label="Fansly Token (optional)" value={af.fansly_token} onChange={v => setAccountForm(f => ({ ...f, fansly_token: v }))}
-                      placeholder={modal.type === 'edit_account' ? '(leave blank to keep existing)' : 'Paste from browser DevTools'} />
-                  )}
-                  {isOnlyFansAcct
-                    ? <FormSelect
-                        label="Link to Infloww Account"
-                        value={af.infloww_name}
-                        onChange={v => setAccountForm(f => ({ ...f, infloww_name: v }))}
-                        options={[
-                          { value: '', label: '— Not linked —' },
-                          ...inflowwCreators.map(c => ({
-                            value: c.userName,
-                            label: `${c.nickName || c.name} (@${c.userName})`,
-                          })),
-                        ]}
-                      />
-                    : <FormInput label="Infloww Name (if tracked separately)" value={af.infloww_name} onChange={v => setAccountForm(f => ({ ...f, infloww_name: v }))} placeholder="e.g. Arianabirch" />
-                  }
                   <FormInput label="Revenue Split (e.g. 0.50 = 50%)" value={String(af.split_percentage)} onChange={v => setAccountForm(f => ({ ...f, split_percentage: v }))} type="number" placeholder="Leave blank for salary models" />
                 </div>
                 {modal.type === 'edit_account' && (
